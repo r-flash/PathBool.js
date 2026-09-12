@@ -274,12 +274,13 @@ const SEPARATION_SAMPLES = 8;
 
 // Refine both curve parameters together. A correspondence constrained to a
 // straight line in parameter space can miss a second, shallow crossing.
+// This includes arcs: chord fractions are only initial parameter estimates,
+// especially for a flat Bezier whose speed along the chord is not constant.
 function refineRoot(
     seg0: PathSegment,
     seg1: PathSegment,
     initial: Candidate,
 ): Candidate {
-    if (seg0[0] === "A" || seg1[0] === "A") return initial;
     let best = initial;
     const roundoff =
         32 *
@@ -787,6 +788,25 @@ export function pathSegmentIntersection(
     eps: Epsilons,
 ): [number, number][] {
     const resolution = eps.point;
+    if (
+        [a, b].some(
+            (s) => s[0] === "L" && s[1][0] === s[2][0] && s[1][1] === s[2][1],
+        )
+    )
+        return [];
+    // Intersections depend on relative coordinates. A distant unrelated path
+    // must not enlarge the arithmetic envelope of this pair's tiny contacts.
+    const p = a[1],
+        q = b[1];
+    const origin = p[0] < q[0] || (p[0] === q[0] && p[1] < q[1]) ? p : q;
+    const local = (seg: PathSegment) =>
+        seg.map((value) =>
+            Array.isArray(value)
+                ? [value[0] - origin[0], value[1] - origin[1]]
+                : value,
+        ) as PathSegment;
+    a = local(a);
+    b = local(b);
     // Nearby polynomial curves are not necessarily coincident. Bound that
     // comparison by evaluation error, independently of subdivision resolution.
     if (a[0] !== "A" && b[0] !== "A")
@@ -799,9 +819,17 @@ export function pathSegmentIntersection(
                     (segmentCoordinateScale(a) + segmentCoordinateScale(b)),
             ),
         };
+    // An endpoint can meet the other line within the input coincidence
+    // tolerance without making the two supporting lines collinear. Using the
+    // arithmetic overlap envelope for both decisions misses such contacts.
+    const endpointEps =
+        a[0] === "L" && b[0] === "L" ? { ...eps, point: resolution } : eps;
     eps = {
         ...eps,
-        param: Math.min(parameterTolerance(a, eps), parameterTolerance(b, eps)),
+        param: Math.min(
+            parameterTolerance(a, endpointEps),
+            parameterTolerance(b, endpointEps),
+        ),
     };
     // Give each unordered pair the same numerical solve regardless of which
     // operand the broad-phase traversal encounters first. This does not decide
@@ -879,7 +907,7 @@ function intersectOrdered(
     // Connected segments provide exact endpoint roots. Seed them explicitly:
     // subdivision near a tangent can otherwise report only an approximate
     // nearby contact and introduce a spurious short edge.
-    for (const t0 of polynomialPair ? [0, 1] : []) {
+    for (const t0 of [0, 1]) {
         const p = t0 ? segmentEndPoint(seg0) : seg0[1];
         for (const t1 of [0, 1]) {
             const q = t1 ? segmentEndPoint(seg1) : seg1[1];

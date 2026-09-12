@@ -103,6 +103,8 @@ function pointLineDistance(
     return cross / Math.sqrt(lenSq);
 }
 
+// Collinearity does not imply linear parameterization or monotone traversal.
+// Sampling, derivatives, bounds and subdivision must retain Bezier controls.
 export function isNearlyLinearSegment(
     seg: PathSegment,
     eps: number = NEARLY_LINEAR_EPS,
@@ -465,7 +467,17 @@ export const samplePathSegmentAtInto = (() => {
         t: number,
         out: Vector,
     ): Vector {
-        if (isNearlyLinearSegment(seg, 0)) {
+        // SVG endpoints are exact constraints. Reconstructing an arc endpoint
+        // through trigonometry gives a nonzero residual at a known contact,
+        // allowing a rounded interior sample to displace that exact root.
+        // Interpolation at t=1 can also lose low bits through cancellation.
+        if (t === 0 || t === 1) {
+            const endpoint = t === 0 ? seg[1] : getEndPoint(seg);
+            out[0] = endpoint[0];
+            out[1] = endpoint[1];
+            return out;
+        }
+        if (seg[0] === "A" && isNearlyLinearSegment(seg, 0)) {
             vec2.lerp(p, seg[1], getEndPoint(seg), t);
             out[0] = p[0];
             out[1] = p[1];
@@ -529,15 +541,16 @@ export const pathSegmentTangentAtInto = (() => {
         t: number,
         out: Vector,
     ): Vector {
-        if (isNearlyLinearSegment(seg, 0)) {
+        if (
+            seg[0] === "L" ||
+            (seg[0] === "A" && isNearlyLinearSegment(seg, 0))
+        ) {
             const start = seg[1];
             const end = getEndPoint(seg);
             out[0] = end[0] - start[0];
             out[1] = end[1] - start[1];
             return out;
         }
-
-        assertCondition(seg[0] !== "L", "Linear segment not marked as linear");
 
         switch (seg[0]) {
             case "Q": {
@@ -773,7 +786,7 @@ function sweepContainsAngle(target: number, theta1: number, theta2: number) {
 }
 
 export function pathSegmentBoundingBox(seg: PathSegment): AABB {
-    if (isNearlyLinearSegment(seg, 0)) {
+    if (seg[0] === "A" && isNearlyLinearSegment(seg, 0)) {
         const start = seg[1];
         const end = getEndPoint(seg);
         return {
@@ -996,7 +1009,7 @@ export function splitSegmentAt(
     seg: PathSegment,
     t: number,
 ): [PathSegment, PathSegment] {
-    if (isNearlyLinearSegment(seg, 0)) {
+    if (seg[0] === "A" && isNearlyLinearSegment(seg, 0)) {
         return splitLinearSegmentAt(["L", seg[1], getEndPoint(seg)], t);
     }
     switch (seg[0]) {

@@ -40,6 +40,7 @@ import {
     pathSegmentBoundingBox,
     pathSegmentTangentAtInto,
     reversePathSegment,
+    samplePathSegmentAt,
     samplePathSegmentAtInto,
     splitCubicSegmentAt,
     splitSegmentAt,
@@ -49,6 +50,7 @@ import { segmentArea } from "./primitives/segment-area";
 import { countIf, hasOwn, memoizeWeak } from "./util/generic";
 import { map } from "./util/iterators";
 import { linMap } from "./util/math";
+import { orientation } from "./util/orientation";
 
 const TAU_ANGLE = 2 * Math.PI;
 
@@ -76,7 +78,6 @@ type MajorGraphEdgeStage1 = {
 
 type MajorGraphEdgeStage2 = MajorGraphEdgeStage1 & {
     boundingBox: AABB;
-    resolvedEnds?: boolean;
 };
 
 type MajorGraphEdge = MajorGraphEdgeStage2 & {
@@ -299,10 +300,126 @@ function segmentToEdge(
     return (seg) => ({ seg, parents: makeParents(pathCount, index) });
 }
 
-function splitAtSelfIntersections(
+// Endpoint coincidence belongs to input normalization, before intersections.
+// Snapping already-split edges can create new crossings without splitting them.
+function normalizeInputEndpoints(
     edges: MajorGraphEdgeStage1[],
     eps: Epsilons,
+    extent: number,
 ) {
+    const radii = new Map<number, Map<number, number>>();
+    const radius = (p: Vector) => radii.get(p[0])?.get(p[1]) ?? eps.point;
+    const roundoff = 64 * Number.EPSILON * extent;
+    for (const { seg } of edges) {
+        const a = getStartPoint(seg),
+            b = getEndPoint(seg);
+        const length = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        // Retain deliberately short input edges; numerical copies of one
+        // endpoint must not reduce the entire neighborhood to a zero radius.
+        if (length <= roundoff) continue;
+        for (const p of [a, b]) {
+            let column = radii.get(p[0]);
+            if (!column) radii.set(p[0], (column = new Map()));
+            column.set(p[1], Math.min(radius(p), length / 2));
+        }
+    }
+    let bounds: AABB | null = null;
+    for (const { seg } of edges)
+        for (const p of [getStartPoint(seg), getEndPoint(seg)])
+            bounds = mergeBoundingBoxes(
+                bounds,
+                boundingBoxAroundPoint(p, eps.point),
+            );
+    if (!bounds) return;
+    type Point = { point: Vector; radius: number };
+    const tree = new QuadTree<Point>(bounds, POINT_TREE_DEPTH);
+    const representatives = new WeakMap<Vector, Vector>();
+    const order = (a: Vector, b: Vector) => a[0] - b[0] || a[1] - b[1];
+    // Prefer original incoming endpoints when a path stores the same join
+    // with slightly different coordinates on its two incident segments.
+    const points = [
+        ...edges.map(({ seg }) => getEndPoint(seg)).sort(order),
+        ...edges.map(({ seg }) => getStartPoint(seg)).sort(order),
+    ];
+    for (const point of points) {
+        let closest: Point | undefined,
+            distance = radius(point);
+        for (const p of tree.find(boundingBoxAroundPoint(point, distance))) {
+            const d = Math.hypot(point[0] - p.point[0], point[1] - p.point[1]);
+            if (d === 0 || d < Math.min(distance, p.radius)) {
+                closest = p;
+                distance = d;
+            }
+        }
+        if (!closest) {
+            closest = { point, radius: radius(point) };
+            tree.insert(boundingBoxAroundPoint(point, 0), closest);
+        } else closest.radius = Math.min(closest.radius, radius(point));
+        representatives.set(point, closest.point);
+    }
+    for (const edge of edges) {
+        const seg = edge.seg.slice() as PathSegment;
+        seg[1] = representatives.get(getStartPoint(edge.seg))!;
+        (seg as any[])[seg.length - 1] = representatives.get(
+            getEndPoint(edge.seg),
+        )!;
+        edge.seg = seg;
+    }
+}
+
+// A collinear Bezier can overshoot and retrace its chord. Split at its
+// derivative extrema before representing each monotone traversal as a line;
+// coincident-edge winding accumulation then cancels the retraced runs.
+function splitLinearBeziers(edges: MajorGraphEdgeStage1[]) {
+    const count = edges.length;
+    for (let i = 0; i < count; i++) {
+        const edge = edges[i],
+            seg = edge.seg;
+        if (seg[0] !== "C" && seg[0] !== "Q") continue;
+        const start = getStartPoint(seg),
+            end = getEndPoint(seg);
+        if (vectorsEqual(start, end)) continue;
+        const points = seg.slice(1) as Vector[];
+        if (!points.every((p) => orientation(start, end, p) === 0)) continue;
+        const axis =
+            Math.abs(end[0] - start[0]) >= Math.abs(end[1] - start[1]) ? 0 : 1;
+        const values = points.map((p) => p[axis] - start[axis]);
+        const scale = Math.max(...values.map(Math.abs));
+        const [p0, p1, p2, p3] = values.map((v) => v / scale);
+        const a = seg[0] === "C" ? -p0 + 3 * p1 - 3 * p2 + p3 : 0;
+        const b = (p0 - 2 * p1 + p2) * (seg[0] === "C" ? 2 : 1);
+        const c = p1 - p0;
+        const roots: number[] = [];
+        if (a === 0) {
+            if (b !== 0) roots.push(-c / b);
+        } else {
+            const discriminant = b * b - 4 * a * c;
+            if (discriminant >= 0) {
+                const q = -(b + (b < 0 ? -1 : 1) * Math.sqrt(discriminant)) / 2;
+                roots.push(q / a);
+                if (q !== 0) roots.push(c / q);
+            }
+        }
+        const cuts = [...new Set(roots.filter((t) => t > 0 && t < 1))].sort(
+            (a, b) => a - b,
+        );
+        const vertices = [
+            start,
+            ...cuts.map((t) => samplePathSegmentAt(seg, t)),
+            end,
+        ];
+        for (let j = 1; j < vertices.length; j++) {
+            const child: MajorGraphEdgeStage1 = {
+                seg: ["L", vertices[j - 1], vertices[j]],
+                parents: edge.parents,
+            };
+            if (j === 1) edges[i] = child;
+            else edges.push(child);
+        }
+    }
+}
+
+function splitAtSelfIntersections(edges: MajorGraphEdgeStage1[]) {
     // A non-collinear cubic has at most one isolated self-intersection.
     // Its children cannot introduce another one. Rechecking appended children
     // rediscovered rounded endpoint contacts and grew the edge array forever.
@@ -313,11 +430,10 @@ function splitAtSelfIntersections(
         const intersection = pathCubicSegmentSelfIntersection(edge.seg);
         if (!intersection) continue;
         let segment = edge.seg;
-        const param = parameterTolerance(segment, eps);
         let previous = 0;
         const children: MajorGraphEdgeStage1[] = [];
         for (const t of intersection) {
-            if (t <= previous + param || t >= 1 - param) continue;
+            if (t <= previous || t >= 1) continue;
             const [first, rest] = splitCubicSegmentAt(
                 segment,
                 (t - previous) / (1 - previous),
@@ -328,6 +444,14 @@ function splitAtSelfIntersections(
         }
         if (!children.length) continue;
         children.push({ seg: segment, parents: edge.parents });
+        // Both parameter values describe one self-intersection. Keep one
+        // shared endpoint instead of relying on a later proximity snap.
+        const point = getEndPoint(children[0].seg);
+        for (let j = 0; j < children.length - 1; j++) {
+            const seg = children[j].seg;
+            (seg as any[])[seg.length - 1] = point;
+            children[j + 1].seg[1] = point;
+        }
         edges[i] = children[0];
         edges.push(...children.slice(1));
     }
@@ -361,12 +485,63 @@ function splitAtIntersections(edges: MajorGraphEdgeStage1[], eps: Epsilons) {
         INTERSECTION_TREE_DEPTH,
     );
 
-    type Split = { t: number; resolved: boolean };
+    // Every intersection is one shared event, even when evaluating its two
+    // parameters rounds to different coordinates. Endpoint/coincident-cut
+    // consolidation must update both incident edges, not discard one side.
+    type Event = {
+        point: Vector;
+        endpoint: boolean;
+        parent?: Event;
+        rank: number;
+    };
+    const eventRoot = (event: Event): Event => {
+        let root = event;
+        while (root.parent) root = root.parent;
+        while (event.parent) {
+            const next = event.parent;
+            event.parent = root;
+            event = next;
+        }
+        return root;
+    };
+    const before = (a: Vector, b: Vector) =>
+        a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+    const join = (a: Event, b: Event) => {
+        a = eventRoot(a);
+        b = eventRoot(b);
+        if (a === b) return;
+        if (a.rank < b.rank) [a, b] = [b, a];
+        b.parent = a;
+        if (a.rank === b.rank) a.rank++;
+        if (
+            (b.endpoint && !a.endpoint) ||
+            (b.endpoint === a.endpoint && before(b.point, a.point))
+        ) {
+            a.point = b.point;
+            a.endpoint = b.endpoint;
+        }
+    };
+    const endpointEvents = new Map<string, Event>();
+    const endpoint = (point: Vector) => {
+        const key = JSON.stringify(point);
+        let event = endpointEvents.get(key);
+        if (!event)
+            endpointEvents.set(
+                key,
+                (event = { point, endpoint: true, rank: 0 }),
+            );
+        return event;
+    };
+    const ends = edges.map(({ seg }) => [
+        endpoint(getStartPoint(seg)),
+        endpoint(getEndPoint(seg)),
+    ]);
+    type Split = { t: number; resolved: boolean; event: Event };
     const splitsPerEdge: Record<number, Split[]> = {};
 
-    function addSplit(i: number, t: number, resolved: boolean) {
+    function addSplit(i: number, t: number, resolved: boolean, event: Event) {
         if (!hasOwn(splitsPerEdge, i)) splitsPerEdge[i] = [];
-        splitsPerEdge[i].push({ t, resolved });
+        splitsPerEdge[i].push({ t, resolved, event });
     }
 
     for (let i = 0; i < withBoundingBox.length; i++) {
@@ -381,8 +556,26 @@ function splitAtIntersections(edges: MajorGraphEdgeStage1[], eps: Epsilons) {
             );
             const resolved = edge.seg[0] !== "A" && candidate.seg[0] !== "A";
             for (const [t0, t1] of intersection) {
-                addSplit(i, t0, resolved);
-                addSplit(j, t1, resolved);
+                const p = samplePathSegmentAt(
+                    edge.seg,
+                    Math.max(0, Math.min(1, t0)),
+                );
+                const q = samplePathSegmentAt(
+                    candidate.seg,
+                    Math.max(0, Math.min(1, t1)),
+                );
+                if (DEV_ASSERTS)
+                    assertCondition(
+                        Math.hypot(p[0] - q[0], p[1] - q[1]) <= eps.point,
+                        "Intersection parameters do not resolve a common point",
+                    );
+                const event: Event = {
+                    point: before(p, q) ? p : q,
+                    endpoint: false,
+                    rank: 0,
+                };
+                addSplit(i, t0, resolved, event);
+                addSplit(j, t1, resolved, event);
             }
         }
 
@@ -393,8 +586,9 @@ function splitAtIntersections(edges: MajorGraphEdgeStage1[], eps: Epsilons) {
         edgeTree.insert(edge.boundingBox, i);
     }
 
-    // Geometric merging can be wider than a resolved cut. Use the evaluation
-    // envelope here; local vertex radii below will preserve the resulting edge.
+    // Parameter reports inside the evaluation envelope do not locate distinct
+    // vertices. Consolidate their shared events on every incident edge, rather
+    // than independently discarding one half of an intersection.
     const splitEps = {
         ...eps,
         point: Math.min(
@@ -405,12 +599,13 @@ function splitAtIntersections(edges: MajorGraphEdgeStage1[], eps: Epsilons) {
             ),
         ),
     };
-    const newEdges: MajorGraphEdgeStage2[] = [];
+    const pieces: { edge: MajorGraphEdgeStage2; start: Event; end: Event }[] =
+        [];
 
     for (let i = 0; i < withBoundingBox.length; i++) {
         const edge = withBoundingBox[i];
         if (!hasOwn(splitsPerEdge, i)) {
-            newEdges.push(edge);
+            pieces.push({ edge, start: ends[i][0], end: ends[i][1] });
             continue;
         }
         const splits = splitsPerEdge[i];
@@ -421,120 +616,117 @@ function splitAtIntersections(edges: MajorGraphEdgeStage1[], eps: Epsilons) {
             (a, b) => a.t - b.t || Number(b.resolved) - Number(a.resolved),
         );
         let tmpSeg = edge.seg;
+        // Arc contacts are resolved to a distance, not a fixed parameter
+        // width. A parameter cap can leave two vertices inside one endpoint's
+        // coincidence neighborhood and manufacture a tiny duplicate face.
+        const contactParam = parameterTolerance(edge.seg, {
+            ...eps,
+            param: Infinity,
+        });
         const preciseParam = parameterTolerance(edge.seg, splitEps);
-        const contactParam = parameterTolerance(edge.seg, eps);
         let prevT = 0,
-            resolvedStart = true;
-        for (const { t, resolved } of splits) {
+            start = ends[i][0];
+        for (const { t, resolved, event } of splits) {
+            // Both kinds of consolidation preserve event identity, so every
+            // incident edge agrees on the resulting vertex.
             const param = resolved ? preciseParam : contactParam;
-
-            if (t >= 1 - param) continue;
-            if (t <= prevT + param) continue;
+            if (t >= 1 - param) {
+                join(event, ends[i][1]);
+                continue;
+            }
+            if (t <= prevT + param) {
+                join(event, start);
+                continue;
+            }
             const tt = (t - prevT) / (1 - prevT);
-            if (tt <= 0 || tt >= 1) continue;
+            if (tt <= 0) {
+                join(event, start);
+                continue;
+            }
+            if (tt >= 1) {
+                join(event, ends[i][1]);
+                continue;
+            }
 
             prevT = t;
             const [seg1, seg2] = splitSegmentAt(tmpSeg, tt);
-            newEdges.push({
-                seg: seg1,
-                boundingBox: pathSegmentBoundingBox(seg1),
-                parents: edge.parents,
-                resolvedEnds: resolvedStart && resolved,
+            pieces.push({
+                edge: {
+                    seg: seg1,
+                    boundingBox: pathSegmentBoundingBox(seg1),
+                    parents: edge.parents,
+                },
+                start,
+                end: event,
             });
+            start = event;
             tmpSeg = seg2;
-            resolvedStart = resolved;
         }
-        newEdges.push({
-            seg: tmpSeg,
-            boundingBox: pathSegmentBoundingBox(tmpSeg),
-            parents: edge.parents,
-            resolvedEnds: resolvedStart,
+        pieces.push({
+            edge: {
+                seg: tmpSeg,
+                boundingBox: pathSegmentBoundingBox(tmpSeg),
+                parents: edge.parents,
+            },
+            start,
+            end: ends[i][1],
         });
     }
 
+    const newEdges = pieces.map(({ edge, start, end }) => {
+        let seg = edge.seg.slice() as PathSegment;
+        seg[1] = eventRoot(start).point;
+        (seg as any[])[seg.length - 1] = eventRoot(end).point;
+        // Subdivision can round a Bezier piece to an exact straight run. Give
+        // it the same representation as an incident line before merging edges.
+        // No tolerance is used: a narrow but nonzero region must survive.
+        if (seg[0] === "C" || seg[0] === "Q") {
+            const points = seg.slice(1) as Vector[];
+            const a = points[0],
+                b = points[points.length - 1];
+            const axis = Math.abs(b[0] - a[0]) >= Math.abs(b[1] - a[1]) ? 0 : 1;
+            const direction = Math.sign(b[axis] - a[axis]);
+            if (
+                direction &&
+                points.every(
+                    (p, i) =>
+                        (p === a || p === b || orientation(a, b, p) === 0) &&
+                        (!i ||
+                            direction * (p[axis] - points[i - 1][axis]) >= 0),
+                )
+            )
+                seg = ["L", a, b];
+        }
+        return { ...edge, seg, boundingBox: pathSegmentBoundingBox(seg) };
+    });
     return { edges: newEdges, totalBoundingBox };
 }
 
 function findVertices(
     edges: MajorGraphEdgeStage2[],
-    boundingBox: AABB,
     eps: Epsilons,
-    inputPoints: Vector[],
 ): MajorGraph {
-    // An already-resolved edge must not disappear when its endpoints merge.
-    // Keep each merge neighborhood below half the incident edge length.
-    // Ignore numerical copies within the curve-evaluation rounding envelope.
-    const roundoff = 64 * Number.EPSILON * boundingBoxMaxExtent(boundingBox);
-    const pointRadii = new Map<number, Map<number, number>>();
-    const pointRadius = (p: Vector) =>
-        pointRadii.get(p[0])?.get(p[1]) ?? eps.point;
-    for (const { seg, resolvedEnds } of edges) {
-        if (resolvedEnds === false) continue;
-        const a = getStartPoint(seg),
-            b = getEndPoint(seg);
-        const distance = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        if (distance <= roundoff) continue;
-        for (const p of [a, b]) {
-            let column = pointRadii.get(p[0]);
-            if (!column) pointRadii.set(p[0], (column = new Map()));
-            column.set(p[1], Math.min(pointRadius(p), distance / 2));
-        }
-    }
-    const vertexRadii = new WeakMap<MajorGraphVertex, number>();
-    // Approximate coincidence must choose one geometric representative in a
-    // stable order. Operand visitation order otherwise changes which curve's
-    // controls survive a merge and, with them, the incident tangent ordering.
+    // Splitting has already consolidated every shared event. A second spatial
+    // snap would move unrelated endpoints together after their curves were
+    // intersected, introducing crossings that the graph does not represent.
+    // Only exact coordinate identity is pooled here.
     edges = edges
         .map((edge) => ({ edge, key: JSON.stringify(edge.seg) }))
         .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
         .map(({ edge }) => edge);
-    const vertexTree = new QuadTree<MajorGraphVertex>(
-        boundingBox,
-        POINT_TREE_DEPTH,
-    );
-
     const newVertices: MajorGraphVertex[] = [];
-
+    const coordinates = new Map<number, Map<number, MajorGraphVertex>>();
     function getVertex(point: Vector): MajorGraphVertex {
-        const radius = pointRadius(point);
-        const box = boundingBoxAroundPoint(point, radius);
-        const existingVertices = vertexTree.find(box);
-        let closest: MajorGraphVertex | undefined;
-        let distance = radius;
-        for (const vertex of existingVertices) {
-            const d = Math.hypot(
-                vertex.point[0] - point[0],
-                vertex.point[1] - point[1],
-            );
-            if (d === 0 || d < Math.min(distance, vertexRadii.get(vertex)!)) {
-                closest = vertex;
-                distance = d;
-            }
+        let column = coordinates.get(point[0]);
+        if (!column) coordinates.set(point[0], (column = new Map()));
+        let vertex = column.get(point[1]);
+        if (!vertex) {
+            vertex = { point, outgoingEdges: [] };
+            column.set(point[1], vertex);
+            newVertices.push(vertex);
         }
-        if (closest) {
-            vertexRadii.set(
-                closest,
-                Math.min(vertexRadii.get(closest)!, radius),
-            );
-            return closest;
-        }
-        const vertex: MajorGraphVertex = { point, outgoingEdges: [] };
-        // Store a point, not another tolerance box (which doubled the radius).
-        vertexTree.insert(boundingBoxAroundPoint(point, 0), vertex);
-        vertexRadii.set(vertex, radius);
-        newVertices.push(vertex);
         return vertex;
     }
-    // Stable representatives, independent of operand and edge visitation order.
-    for (const point of inputPoints
-        .slice()
-        .sort((a, b) => a[0] - b[0] || a[1] - b[1]))
-        getVertex(point);
-    const vertexForPoint = new WeakMap<Vector, MajorGraphVertex>();
-    const points = edges
-        .flatMap(({ seg }) => [getStartPoint(seg), getEndPoint(seg)])
-        .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    for (const point of points) vertexForPoint.set(point, getVertex(point));
 
     const getVertexId = createObjectCounter();
     const vertexPairIdToEdges = new Map<
@@ -570,41 +762,18 @@ function findVertices(
         const startPoint = getStartPoint(edge.seg);
         const endPoint = getEndPoint(edge.seg);
 
-        const pointTolerance = Math.min(
-            pointRadius(startPoint),
-            pointRadius(endPoint),
-        );
-        // discard zero-length segments before creating vertices
-        if (vectorsEqual(startPoint, endPoint, pointTolerance)) {
-            switch (edge.seg[0]) {
-                case "L":
-                    return [];
-                case "C":
-                    if (
-                        vectorsEqual(edge.seg[1], edge.seg[2], eps.point) &&
-                        vectorsEqual(edge.seg[3], edge.seg[4], eps.point)
-                    ) {
-                        return [];
-                    }
-                    break;
-                case "Q":
-                    if (vectorsEqual(edge.seg[1], edge.seg[2], eps.point)) {
-                        return [];
-                    }
-                    break;
-                case "A":
-                    // SVG omits an arc whose endpoints coincide, regardless
-                    // of the large-arc and sweep flags.
-                    return [];
-            }
+        // Remove only exact point segments. A nontrivial Bezier with coincident
+        // endpoints can enclose a region and must remain in the arrangement.
+        if (vectorsEqual(startPoint, endPoint)) {
+            if (edge.seg[0] === "L" || edge.seg[0] === "A") return [];
+            const points = edge.seg.slice(1) as Vector[];
+            if (points.every((p) => vectorsEqual(p, startPoint))) return [];
         }
 
-        const startVertex = vertexForPoint.get(startPoint)!;
-        const endVertex = vertexForPoint.get(endPoint)!;
+        const startVertex = getVertex(startPoint);
+        const endVertex = getVertex(endPoint);
 
-        // SVG output joins segments at a single vertex. Prefer the original
-        // incoming endpoint, then share that point with every incident edge.
-        // This also makes signed area translation invariant for tiny faces.
+        // Share the exact endpoint object with every incident edge.
         const seg = edge.seg.slice() as PathSegment;
         seg[1] = startVertex.point;
         (seg as any[])[seg.length - 1] = endVertex.point;
@@ -836,23 +1005,46 @@ function removeDanglingEdges(graph: MinorGraph, pathCount: number) {
             if (vertexToLevel.has(vertex)) {
                 return vertexToLevel.get(vertex)!;
             }
-            vertexToLevel.set(vertex, level);
-
-            let minLevel = Infinity;
-            for (const edge of vertex.outgoingEdges) {
-                if (edge.parents[parentIndex] && edge !== incomingEdge) {
-                    minLevel = Math.min(
-                        minLevel,
-                        visit(edge.incidentVertices[1], edge.twin, level + 1),
+            const frame = (
+                vertex: MinorGraphVertex,
+                incomingEdge: MinorGraphEdge | null,
+                level: number,
+            ) => {
+                vertexToLevel.set(vertex, level);
+                return {
+                    vertex,
+                    incomingEdge,
+                    level,
+                    index: 0,
+                    minLevel: Infinity,
+                };
+            };
+            // Explicit DFS frames preserve the recursive return value and edge
+            // order without making the call stack proportional to the drawing.
+            const stack = [frame(vertex, incomingEdge, level)];
+            for (;;) {
+                const current = stack[stack.length - 1];
+                if (current.index === current.vertex.outgoingEdges.length) {
+                    if (current.minLevel <= current.level)
+                        keptVertices.add(current.vertex);
+                    stack.pop();
+                    if (!stack.length) return current.minLevel;
+                    const parent = stack[stack.length - 1];
+                    parent.minLevel = Math.min(
+                        parent.minLevel,
+                        current.minLevel,
                     );
+                    continue;
                 }
+                const edge = current.vertex.outgoingEdges[current.index++];
+                if (!edge.parents[parentIndex] || edge === current.incomingEdge)
+                    continue;
+                const next = edge.incidentVertices[1];
+                const known = vertexToLevel.get(next);
+                if (known !== undefined)
+                    current.minLevel = Math.min(current.minLevel, known);
+                else stack.push(frame(next, edge.twin, current.level + 1));
             }
-
-            if (minLevel <= level) {
-                keptVertices.add(vertex);
-            }
-
-            return minLevel;
         }
 
         for (const edge of graph.edges) {
@@ -1154,9 +1346,8 @@ function sortOutgoingEdgesByAngle({ vertices }: MinorGraph) {
                  Directions count as the same when they differ by less than
                  either edge turns over that step: below that the measurement
                  cannot tell a genuine corner from the error in placing the
-                 vertex, and curvature is the better discriminator. Straight
-                 edges turn by nothing, so ANGLE_MIN_DIFF floors it and they
-                 are ordered by direction as before.
+                 vertex, and curvature is the better discriminator. Pairs of
+                 straight departures use the exact orientation test below.
                 */
                 const tolerance = Math.max(
                     ANGLE_MIN_DIFF,
@@ -1164,6 +1355,20 @@ function sortOutgoingEdgesByAngle({ vertices }: MinorGraph) {
                     Math.abs(turnB),
                 );
                 const diff = angleCache.get(a)! - angleCache.get(b)!;
+                // Straight departures have no curvature to break a tolerance
+                // tie. Compare their actual orientation, including directions
+                // whose atan2 values round to the same number.
+                const sa = a.segments[0],
+                    sb = b.segments[0];
+                if (
+                    sa[0] === "L" &&
+                    sb[0] === "L" &&
+                    Math.abs(diff) < Math.PI
+                ) {
+                    const turn = orientation(sa[1], sa[2], sb[2]);
+                    if (turn) return -turn;
+                    return diff;
+                }
                 if (Math.abs(diff) > tolerance) return diff;
                 const exact = compareBezierDeparture(a, b);
                 if (exact) return exact;
@@ -1242,6 +1447,34 @@ const faceSignedArea = memoizeWeak((face: DualGraphVertex) => {
         }
     return total;
 });
+
+// Consistent links alone do not certify a planar embedding. Diagnose invalid
+// rotations during development; production strips this check and its traversal.
+function assertComponentTopology(
+    edges: DualGraphHalfEdge[],
+    vertices: DualGraphVertex[],
+    outerFace: DualGraphVertex | undefined,
+) {
+    if (!DEV_ASSERTS) return;
+    const primalVertices = new Set<Vector>();
+    for (const edge of edges) {
+        const first = edge.segments[0];
+        primalVertices.add(
+            edge.directionFlag ? getEndPoint(first) : getStartPoint(first),
+        );
+    }
+    assertEqual(
+        primalVertices.size - edges.length / 2 + vertices.length,
+        2,
+        "Non-planar face arrangement.",
+    );
+    assertDefined(outerFace, "No outer face of a component found.");
+    assertEqual(
+        countIf(vertices, (face) => faceSignedArea(face) > 0),
+        1,
+        "Multiple outer faces found.",
+    );
+}
 
 function computeDual({ edges, cycles }: MinorGraph): DualGraphComponent[] {
     const newVertices: DualGraphVertex[] = [];
@@ -1322,12 +1555,20 @@ function computeDual({ edges, cycles }: MinorGraph): DualGraphComponent[] {
         if (visitedVertices.has(vertex)) continue;
         const componentVertices: DualGraphVertex[] = [];
         const componentEdges: DualGraphHalfEdge[] = [];
-        const visit = (vertex: DualGraphVertex) => {
+        const enter = (vertex: DualGraphVertex) => {
             if (!visitedVertices.has(vertex)) {
                 componentVertices.push(vertex);
             }
             visitedVertices.add(vertex);
-            for (const edge of vertex.incidentEdges) {
+            return { vertex, index: 0 };
+        };
+        const stack = [enter(vertex)];
+        while (stack.length) {
+            const current = stack[stack.length - 1];
+            if (current.index === current.vertex.incidentEdges.length) {
+                stack.pop();
+            } else {
+                const edge = current.vertex.incidentEdges[current.index++];
                 if (visitedEdges.has(edge)) {
                     continue;
                 }
@@ -1336,42 +1577,15 @@ function computeDual({ edges, cycles }: MinorGraph): DualGraphComponent[] {
                 componentEdges.push(edge, twin);
                 visitedEdges.add(edge);
                 visitedEdges.add(twin);
-                visit(twin.incidentVertex);
+                stack.push(enter(twin.incidentVertex));
             }
-        };
-        visit(vertex);
-        if (DEV_ASSERTS) {
-            // A connected planar arrangement has V - E + F = 2, including
-            // its outer face. A wrong rotation at a tangency can keep one
-            // positive-area face while joining unrelated regions together.
-            const primalVertices = new Set<Vector>();
-            for (const edge of componentEdges) {
-                const first = edge.segments[0];
-                primalVertices.add(
-                    edge.directionFlag
-                        ? getEndPoint(first)
-                        : getStartPoint(first),
-                );
-            }
-            assertEqual(
-                primalVertices.size -
-                    componentEdges.length / 2 +
-                    componentVertices.length,
-                2,
-                "Non-planar face arrangement.",
-            );
         }
         const outerFace = componentVertices.find(isOuterFace);
-        assertDefined(outerFace, "No outer face of a component found.");
-        assertEqual(
-            countIf(componentVertices, isOuterFace),
-            1,
-            "Multiple outer faces found.",
-        );
+        assertComponentTopology(componentEdges, componentVertices, outerFace);
         components.push({
             vertices: componentVertices,
             edges: componentEdges,
-            outerFace,
+            outerFace: outerFace!,
         });
     }
 
@@ -1648,44 +1862,67 @@ function getFlag(count: number, fillRule: FillRule): boolean {
 }
 
 function flagFaces(nestingTrees: NestingTree[], fillRules: FillRule[]) {
-    const pathCount = fillRules.length;
-
-    function visitTree(tree: NestingTree, runningCounts: number[]) {
-        const visitedFaces = new WeakSet<DualGraphVertex>();
-
-        function visitFace(face: DualGraphVertex, runningCounts: number[]) {
-            if (visitedFaces.has(face)) return;
-            visitedFaces.add(face);
-            face.flags = runningCounts.map((count, i) =>
-                getFlag(count, fillRules[i]),
-            );
-            for (const edge of face.incidentEdges) {
-                const twin = edge.twin;
-                assertDefined(twin, "Edge doesn't have a twin.");
-                const nextCounts = runningCounts.slice();
-                for (let i = 0; i < pathCount; i++) {
-                    nextCounts[i] += edge.windings[i];
-                }
-                visitFace(twin.incidentVertex, nextCounts);
-            }
-            if (tree.outgoingEdges.has(face)) {
-                const subtrees = tree.outgoingEdges.get(face)!;
-                for (const subtree of subtrees) {
-                    visitTree(subtree, runningCounts);
-                }
-            }
-        }
-
-        assertDefined(
-            tree.component.outerFace,
-            "Component doesn't have an outer face.",
-        );
-
-        visitFace(tree.component.outerFace, runningCounts);
+    type Work = { tree: NestingTree; face: DualGraphVertex; counts: number[] };
+    const stack: Work[] = [];
+    const visited = new WeakSet<DualGraphVertex>();
+    for (let i = nestingTrees.length - 1; i >= 0; i--) {
+        const tree = nestingTrees[i];
+        assertDefined(tree.component.outerFace, "Component has no outer face.");
+        stack.push({
+            tree,
+            face: tree.component.outerFace,
+            counts: fillRules.map(() => 0),
+        });
     }
+    while (stack.length) {
+        const { tree, face, counts } = stack.pop()!;
+        if (visited.has(face)) continue;
+        visited.add(face);
+        face.flags = counts.map((count, i) => getFlag(count, fillRules[i]));
+        // LIFO scheduling preserves the original face-first depth-first walk:
+        // adjacent faces are visited before nested components inherit counts.
+        const children = tree.outgoingEdges.get(face) ?? [];
+        for (let i = children.length - 1; i >= 0; i--) {
+            const child = children[i];
+            assertDefined(
+                child.component.outerFace,
+                "Component has no outer face.",
+            );
+            stack.push({
+                tree: child,
+                face: child.component.outerFace,
+                counts,
+            });
+        }
+        for (let i = face.incidentEdges.length - 1; i >= 0; i--) {
+            const edge = face.incidentEdges[i];
+            assertDefined(edge.twin, "Edge doesn't have a twin.");
+            stack.push({
+                tree,
+                face: edge.twin.incidentVertex,
+                counts: counts.map((count, i) => count + edge.windings[i]),
+            });
+        }
+    }
+}
 
-    for (const tree of nestingTrees) {
-        visitTree(tree, new Array<number>(pathCount).fill(0));
+function* walkNestingTrees(trees: NestingTree[]): Iterable<NestingTree> {
+    const stack = [trees[Symbol.iterator]()];
+    while (stack.length) {
+        const next = stack[stack.length - 1].next();
+        if (next.done) {
+            stack.pop();
+            continue;
+        }
+        const tree = next.value;
+        yield tree;
+        // Iterator frames avoid recursion and keep component enumeration order.
+        stack.push(
+            (function* () {
+                for (const children of tree.outgoingEdges.values())
+                    yield* children;
+            })(),
+        );
     }
 }
 
@@ -1693,22 +1930,9 @@ function* getSelectedFaces(
     nestingTrees: NestingTree[],
     predicate: (face: DualGraphVertex) => boolean,
 ): Iterable<DualGraphVertex> {
-    function* visit(tree: NestingTree): Iterable<DualGraphVertex> {
-        for (const face of tree.component.vertices) {
-            if (predicate(face)) {
-                yield face;
-            }
-        }
-        for (const subtrees of tree.outgoingEdges.values()) {
-            for (const subtree of subtrees) {
-                yield* visit(subtree);
-            }
-        }
-    }
-
-    for (const tree of nestingTrees) {
-        yield* visit(tree);
-    }
+    for (const tree of walkNestingTrees(nestingTrees))
+        for (const face of tree.component.vertices)
+            if (predicate(face)) yield face;
 }
 
 function* walkFaces(faces: Set<DualGraphVertex>) {
@@ -1767,7 +1991,7 @@ function enumerateFaces(
     const faces: DualGraphVertex[] = [];
     const paths: Path[] = [];
 
-    function visit(tree: NestingTree) {
+    for (const tree of walkNestingTrees(nestingTrees)) {
         for (const face of tree.component.vertices) {
             if (!predicate(face) || face === tree.component.outerFace) {
                 continue;
@@ -1777,9 +2001,10 @@ function enumerateFaces(
 
             for (const edge of face.incidentEdges) {
                 if (edge.directionFlag) {
-                    path.push(...edge.segments.map(reversePathSegment));
+                    for (const segment of edge.segments)
+                        path.push(reversePathSegment(segment));
                 } else {
-                    path.push(...edge.segments);
+                    for (const segment of edge.segments) path.push(segment);
                 }
             }
 
@@ -1792,9 +2017,11 @@ function enumerateFaces(
 
                     for (const edge of outerFace.incidentEdges) {
                         if (edge.directionFlag) {
-                            path.push(...edge.segments.map(reversePathSegment));
+                            for (const segment of edge.segments)
+                                path.push(reversePathSegment(segment));
                         } else {
-                            path.push(...edge.segments);
+                            for (const segment of edge.segments)
+                                path.push(segment);
                         }
                     }
                 }
@@ -1803,16 +2030,6 @@ function enumerateFaces(
             faces.push(face);
             paths.push(path);
         }
-
-        for (const subtrees of tree.outgoingEdges.values()) {
-            for (const subtree of subtrees) {
-                visit(subtree);
-            }
-        }
-    }
-
-    for (const tree of nestingTrees) {
-        visit(tree);
     }
 
     return { faces, paths };
@@ -1836,7 +2053,7 @@ function addNestedOuterFaces(
     nestingTrees: NestingTree[],
     selected: Set<DualGraphVertex>,
 ) {
-    function visit(tree: NestingTree) {
+    for (const tree of walkNestingTrees(nestingTrees)) {
         for (const [parentFace, subtrees] of tree.outgoingEdges) {
             if (selected.has(parentFace)) {
                 for (const subtree of subtrees) {
@@ -1845,14 +2062,7 @@ function addNestedOuterFaces(
                     selected.add(outerFace);
                 }
             }
-            for (const subtree of subtrees) {
-                visit(subtree);
-            }
         }
-    }
-
-    for (const tree of nestingTrees) {
-        visit(tree);
     }
 }
 
@@ -1956,9 +2166,19 @@ function signedPathArea(path: Path): number {
 export class PathBoolean {
     private readonly origin: Vector = [0, 0];
     private restore(path: Path): Path {
-        const restored = path.map((seg) =>
+        const translated = path.map((seg) =>
             translateSegment(seg, this.origin[0], this.origin[1]),
         );
+        // Restoring the origin can round distinct controls to one output point.
+        // Remove only exact collapses; coincident endpoints alone do not make
+        // a Bezier loop empty. SVG arcs with coincident endpoints are omitted.
+        const restored = translated.filter((seg) => {
+            const points =
+                seg[0] === "A" ? [seg[1], seg[7]] : (seg.slice(1) as Vector[]);
+            return points.some(
+                (p) => p[0] !== points[0][0] || p[1] !== points[0][1],
+            );
+        });
         if (this.origin[0] !== 0 || this.origin[1] !== 0) {
             // Adding the offset rounds coordinates to the output's precision.
             // For a very thin region that can reverse its signed area. Keep
@@ -2024,14 +2244,17 @@ export class PathBoolean {
          shrinks the geometry, so the bounding box measured above still bounds
          it.
         */
+        normalizeInputEndpoints(
+            unsplitEdges,
+            eps,
+            inputBoundingBox ? boundingBoxMaxExtent(inputBoundingBox) : 0,
+        );
         for (const edge of unsplitEdges) {
             edge.seg = lineariseDegenerateSegment(edge.seg, eps.point);
         }
 
-        const inputPoints = unsplitEdges.flatMap(({ seg }) => [
-            getEndPoint(seg),
-        ]);
-        splitAtSelfIntersections(unsplitEdges, eps);
+        splitLinearBeziers(unsplitEdges);
+        splitAtSelfIntersections(unsplitEdges);
 
         const { edges: splitEdges, totalBoundingBox } = splitAtIntersections(
             unsplitEdges,
@@ -2044,12 +2267,7 @@ export class PathBoolean {
             return;
         }
 
-        const majorGraph = findVertices(
-            splitEdges,
-            totalBoundingBox,
-            eps,
-            inputPoints,
-        );
+        const majorGraph = findVertices(splitEdges, eps);
         assertMajorGraphInvariants(majorGraph);
         // console.log(majorGraphToDot(majorGraph));
 
@@ -2140,6 +2358,7 @@ export class PathBoolean {
 }
 
 export const __testOnly = {
+    computeDual,
     assertMajorGraphInvariants,
     assertMinorGraphInvariants,
     assertDualGraphInvariants,

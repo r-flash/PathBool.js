@@ -9,7 +9,14 @@ export async function isolated(
     key: string,
 ): Promise<string | null> {
     const mode = tier === "structural" ? "development" : "production";
-    if (!workers.has(mode)) workers.set(mode, new EvaluatorProcess(mode));
+    if (!workers.has(mode))
+        workers.set(
+            mode,
+            new EvaluatorProcess(
+                mode,
+                process.env.PATH_BOOL_UNTIMED === "1" ? { timeout: 0 } : {},
+            ),
+        );
     const result = await workers.get(mode)!.evaluate({ dir, tier, key });
     return result.failure;
 }

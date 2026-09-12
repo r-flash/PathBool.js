@@ -2,6 +2,7 @@
 /dist/types/
 /src/__fixtures__/visual-tests/*/test-results/
 /src/__fixtures__/visual-tests-variadic/*/test-results/
+/src/__fixtures__/regressions/**/test-results/
 /.idea/
 /coverage/
 /docs/js/types/
