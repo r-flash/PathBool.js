@@ -9,7 +9,6 @@ src/__fixtures__/generated/*/
 
 # Scraper output and recorded collection statistics.
 src/__fixtures__/artworks/manifest.json
-src/__fixtures__/artworks/pilot-summary.json
 
 # Test renders, downloaded inputs, worker snapshots and reports.
 src/__fixtures__/**/test-results/
