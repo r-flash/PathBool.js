@@ -15,11 +15,10 @@ A low-level library for performing boolean operations on SVG paths.
   an open subpath, add `Z` after its last SVG command (before the next `M`, if
   any). With raw segment arrays, add a line from its end back to its start:
   `["L", end, start]` (see Usage below for details on segment arrays).
-- **An explicit error is preferable to an invalid result.** The library favors
-  throwing when computation cannot proceed reliably over silently discarding
-  geometry or returning a partial result. This does not guarantee that every
-  incorrect result is detected; development builds include additional
-  consistency checks that are omitted from production builds.
+- **Internal consistency checks are development diagnostics.** Development builds
+  favor throwing on detected library bugs over silently returning invalid
+  geometry. Production builds omit these checks and may return an incorrect
+  result if a library bug occurs. The checks do not detect every bug.
 
 ## Installation
 

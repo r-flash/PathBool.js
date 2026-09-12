@@ -58,7 +58,9 @@ explained in their respective sections below.
 
 These tests use small, selected examples. Some check a geometry function
 in isolation; others run a complete boolean operation to reproduce a previous
-bug. They run directly against the TypeScript source.
+bug. Most run directly against the TypeScript source. The artwork area and
+coverage checks use a separate Node process running a production build with
+assertions stripped; `npm test` builds it automatically.
 
 The library represents path connectivity using graphs. It includes assertions:
 checks that throw an error when an internal assumption is violated, such as an
@@ -71,9 +73,11 @@ The following files are under [`src/__tests__/`](src/__tests__/):
 | --- | --- |
 | `robustness-tests.ts` | Repeating an operation gives the same result; swapping inputs preserves union/intersection; empty inputs and retraced segments behave correctly. Path comparisons allow reversed direction and a different starting segment. |
 | `shape-builder.test.ts` | `getFaces()` enumerates regions and `buildShape()` merges selected regions correctly, including holes, empty selections and invalid indices. |
-| `invariants.test.ts`, `assertion-error.test.ts` | Assertions detect broken graph links and reverse-edge pairs, and produce the expected error type and message. |
+| `invariants.test.ts`, `assertion-error.test.ts` | Assertions detect broken graph links and reverse-edge pairs; development diagnostics detect non-planar arrangements, invalid exterior faces and unresolved intersection parameters; disabling them removes these checks. Error types and messages are checked. |
 | `arc-bounding-box.test.ts`, `cubic-bounding-box.test.ts` | Bounding boxes contain sampled curve points without being unnecessarily large. |
 | `smooth-commands.test.ts` | Smooth SVG commands reflect a previous control point only within the matching curve family. |
+| `artwork-regressions.test.ts` | Reduced artwork contacts preserve topology; production area and raster checks detect reversed, missing and overlapping regions; collinear overshoots cancel; output restoration omits exact collapses; large connected arrangements avoid stack exhaustion. |
+| `path-segment-parameterization.test.ts` | Straight cubics and quadratics retain polynomial sampling, tangents, extrema and subdivision. Endpoint samples preserve the supplied coordinates exactly. |
 | `graph-regressions.test.ts` | Shallow crossings, short edges between nearby intersections, and contacts with matching endpoint derivatives preserve partition areas and orientation. |
 | `line-contacts.test.ts` | Parallel lines, endpoint crossings, stationary contacts and nearly tangent circular arcs retain distinct intersections. |
 | `segment-area.test.ts` | Analytic face areas remain accurate for curved boundaries, translated thin regions and short arcs. |
@@ -88,7 +92,10 @@ The following files are under [`src/__tests__/`](src/__tests__/):
 Inputs copied from reported issues are kept under
 [`src/__fixtures__/reported-issues/`](src/__fixtures__/reported-issues/).
 Reduced geometry cases are under `src/__fixtures__/regressions/`. These inputs
-are hand-maintained, and their tests use ordinary passing assertions.
+are hand-maintained, and their tests use ordinary passing assertions. Artwork
+reductions, their source pairs and the mapping from each fixed failure mode to
+its Jest reproduction are documented in
+[`src/__fixtures__/regressions/artworks/README.md`](src/__fixtures__/regressions/artworks/README.md).
 
 ## Comparing results with saved SVGs
 
@@ -549,10 +556,15 @@ tests use resvg to render SVGs; they do not run these browser interfaces.
 
 An assertion checks an internal assumption and throws an error if it is false.
 The library has individual `assert*` calls and larger checks of its graph
-structures. Runtime settings and build-time removal disable checks differently.
+structures. These diagnose library bugs, not invalid inputs. Development builds
+favor reporting detected inconsistencies before returning invalid geometry.
+Production omits these diagnostics and does not guarantee that a library bug
+will produce an error instead of an incorrect result.
+Runtime settings and build-time removal disable checks differently.
 
 **Runtime setting:** before loading the library, set `PATH_BOOL_DEV_ASSERTS=1`
-to enable graph consistency checks or `0` to disable them. Without an explicit
+to enable graph consistency and intersection-residual checks or `0` to disable
+them. Without an explicit
 setting, graph checks are enabled in Node unless `NODE_ENV=production`.
 This also applies to the fuzz build. The flag does not disable individual
 `assert*` functions. Unit tests retain source assertions; visual tests set the
@@ -633,3 +645,7 @@ The artwork report command also accepts `--timeout 0` to disable deadlines and
 duration checks. Run it through `node scripts/run-contained.mjs` when doing so.
 Normal Jest and artwork runs retain their existing time limits. A timing failure
 there does not establish incorrect geometry; reproduce it in untimed mode.
+
+For Jest reproduction runs, `PATH_BOOL_UNTIMED=1` also disables the isolated
+workers' deadlines and duration checks. This does not set Jest's own test timeout
+or contain memory use; run such checks through `scripts/run-contained.mjs`.
