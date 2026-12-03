@@ -8,9 +8,11 @@ import { describe, expect, test } from "@jest/globals";
 import * as PathBool from "../../src/index";
 import type { Path } from "../../src/primitives/Path";
 import { createOracle } from "../corpus/support/structural-oracle";
+import { signedArea } from "../support/area";
 import { serializePaths } from "../support/serialize-paths";
 import {
     issue3CubicAndRetracedLine,
+    issue3PanelWithCuts,
     issue3RetracedTriangle,
 } from "./fixtures/reported-issues/issue-3";
 
@@ -76,5 +78,30 @@ describe("issue #3 exclusion regressions", () => {
                     );
             }
         },
+    );
+});
+
+test("issue #3: panel difference retains the notch and slot", () => {
+    const result = new PathBool.PathBoolean(
+        issue3PanelWithCuts.map((path) => ({
+            path,
+            fillRule: PathBool.FillRule.NonZero,
+        })),
+    ).get(PathBool.PathBooleanOperation.Difference);
+
+    expect(structural.checkLoopsClose(result, 1e-6)).toBeNull();
+    const commands = result.flatMap((path) => [
+        ...PathBool.pathToCommands(path, 1e-6),
+    ]);
+    expect(commands.filter(([type]) => type === "M")).toHaveLength(2);
+    expect(commands.every(([type]) => type === "M" || type === "L")).toBe(true);
+
+    const area = result.reduce(
+        (sum, path) => sum + signedArea(path, [0, 0]),
+        0,
+    );
+    expect(Math.abs(area)).toBeCloseTo(
+        182.6 * 152.05 - 6.35 * 6 - 3.175 * 6,
+        8,
     );
 });

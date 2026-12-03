@@ -3,6 +3,7 @@
  *
  * SPDX-License-Identifier: MIT
  */
+import type { Vector } from "../../../../src/primitives/Vector";
 import type { Path } from "../../../../src/primitives/Path";
 
 // Keep the raw segment arrays: SVG conversion would replace the independent
@@ -179,3 +180,30 @@ export const issue3CubicAndRetracedLine: { a: Path; b: Path } = {
         ],
     ],
 };
+
+// Exact polygons, order and fill rule from the issue report:
+// https://github.com/r-flash/PathBool.js/issues/3#issuecomment-5972079306
+// Preserve the floating-point noise in both horizontal cuts.
+const panel: Vector[] = [
+    [-91.3, 0],
+    [91.3, 0],
+    [91.3, 152.05],
+    [-91.3, 152.05],
+];
+const notch: Vector[] = [
+    [84.95, 91.37500000000001],
+    [84.95, 85.37500000000001],
+    [91.3, 85.37500000000001],
+    [91.3, 91.37500000000001],
+];
+const slot: Vector[] = [
+    [-75.425, 91.37500000000001],
+    [-75.425, 85.37500000000001],
+    [-72.25, 85.37500000000001],
+    [-72.25, 91.37500000000001],
+];
+
+export const issue3PanelWithCuts = [panel, notch, slot].map(
+    (polygon): Path =>
+        polygon.map((start, i) => ["L", start, polygon[(i + 1) % polygon.length]]),
+);

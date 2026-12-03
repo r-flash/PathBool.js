@@ -85,7 +85,7 @@ The following files are under [`tests/`](tests/):
 | `unit/invariants.test.ts`, `unit/assertion-error.test.ts` | Assertions detect broken graph links and reverse-edge pairs; development diagnostics detect non-planar arrangements, invalid exterior faces and unresolved intersection parameters; disabling them removes these checks. Error types and messages are checked. |
 | `unit/arc-bounding-box.test.ts`, `unit/cubic-bounding-box.test.ts` | Bounding boxes contain sampled curve points without being unnecessarily large. |
 | `unit/smooth-commands.test.ts` | Smooth SVG commands reflect a previous control point only within the matching curve family. |
-| `regressions/issue-3.test.ts` | Reproduces the reported exclusions with retraced edges. |
+| `regressions/issue-3.test.ts` | Reproduces the reported exclusions with retraced edges and the panel difference with a notch and an internal slot. |
 | `regressions/artwork-regressions.test.ts` | Reduced artwork contacts preserve topology; production area and raster checks detect reversed, missing and overlapping regions; collinear overshoots cancel; output restoration omits exact collapses; large connected arrangements avoid stack exhaustion. |
 | `unit/path-segment-parameterization.test.ts` | Straight cubics and quadratics retain polynomial sampling, tangents, extrema and subdivision. Endpoint samples preserve the supplied coordinates exactly. |
 | `regressions/graph-regressions.test.ts` | Shallow crossings, short edges between nearby intersections, and contacts with matching endpoint derivatives preserve partition areas and orientation. |
