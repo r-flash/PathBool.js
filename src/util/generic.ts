@@ -16,8 +16,6 @@ export function isBoolean(val: unknown): val is boolean {
     return typeof val === "boolean";
 }
 
-export const hasOwn = Object.hasOwn;
-
 export function memoizeWeak<Obj extends Object, Args, Ret>(
     fn: (obj: Obj, ...args: Args[]) => Ret,
 ) {

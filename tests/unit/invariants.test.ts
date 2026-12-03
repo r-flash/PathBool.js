@@ -7,7 +7,6 @@ import { expect, jest, test } from "@jest/globals";
 
 import { AssertionError } from "../../src/assert";
 import { __testOnly } from "../../src/path-boolean";
-import { pathSegmentBoundingBox } from "../../src/primitives/PathSegment";
 
 const { assertMajorGraphInvariants } = __testOnly;
 
@@ -19,22 +18,12 @@ const createValidGraph = () => {
 
     const edge: any = {
         seg,
-        parent: 1,
-        boundingBox: pathSegmentBoundingBox(seg),
         incidentVertices: [v0, v1],
-        directionFlag: false,
-        directionFlagA: false,
-        directionFlagB: false,
         twin: null,
     };
     const twin: any = {
         seg: segTwin,
-        parent: 1,
-        boundingBox: pathSegmentBoundingBox(segTwin),
         incidentVertices: [v1, v0],
-        directionFlag: false,
-        directionFlagA: false,
-        directionFlagB: false,
         twin: edge,
     };
 
@@ -52,25 +41,10 @@ const createValidGraph = () => {
 };
 
 test("dev invariants catch broken twin structure", () => {
-    const v0: any = { point: [0, 0], outgoingEdges: [] };
-    const v1: any = { point: [1, 0], outgoingEdges: [] };
-    const seg: any = ["L", [0, 0], [1, 0]];
-    const edge: any = {
-        seg,
-        parent: 1,
-        boundingBox: pathSegmentBoundingBox(seg),
-        incidentVertices: [v0, v1],
-        directionFlag: false,
-        directionFlagA: false,
-        directionFlagB: false,
-        twin: null,
-    };
-
-    v0.outgoingEdges.push(edge);
-    v1.outgoingEdges.push(edge);
-
-    const graph: any = { edges: [edge], vertices: [v0, v1] };
-
+    const { graph, edge, v1 } = createValidGraph();
+    graph.edges = [edge];
+    edge.twin = null;
+    v1.outgoingEdges = [edge];
     expect(() => assertMajorGraphInvariants(graph)).toThrow(AssertionError);
 });
 
@@ -126,17 +100,13 @@ function nonPlanarGraph() {
         for (let b = 3; b < 6; b++) {
             const forward: any = {
                 segments: [["L", points[a], points[b]]],
-                parents: [true],
                 windings: [1],
-                directionFlag: false,
                 incidentVertices: [vertices[a], vertices[b]],
                 twin: null,
             };
             const backward: any = {
                 segments: [["L", points[b], points[a]]],
-                parents: [true],
                 windings: [-1],
-                directionFlag: false,
                 incidentVertices: [vertices[b], vertices[a]],
                 twin: forward,
             };
@@ -166,17 +136,13 @@ function multipleOuterFacesGraph() {
     for (const y of [-1, 0, 1]) {
         const forward: any = {
             segments: [["Q", a, [0.5, y], b]],
-            parents: [true],
             windings: [1],
-            directionFlag: false,
             incidentVertices: vertices,
             twin: null,
         };
         const backward: any = {
             segments: [["Q", b, [0.5, y], a]],
-            parents: [true],
             windings: [-1],
-            directionFlag: false,
             incidentVertices: [...vertices].reverse(),
             twin: forward,
         };
@@ -200,9 +166,7 @@ function noOuterFaceGraph(): Parameters<typeof __testOnly.computeDual>[0] {
         cycles: [
             {
                 segments: [["L", p, p]],
-                parents: [true],
                 windings: [1],
-                directionFlag: false,
             },
         ],
     };
