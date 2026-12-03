@@ -25,29 +25,30 @@ export function deg2rad(deg: number) {
     return (deg / 180) * Math.PI;
 }
 
-/*
- Signed angle from `u` to `v`, in (-pi, pi].
-
- By atan2 of the cross and dot products rather than acos of the normalized
- dot, which matters more than it looks. acos is ill-conditioned at both ends
- of its range: for a small angle theta its absolute error is about eps/theta,
- so the *relative* error is about eps/theta^2. Arc subdivision re-derives a
- sub-arc's centre parametrization from its endpoints at every level, so that
- error compounds — halving a quarter circle, the recovered deltaTheta was off
- by 1.4e-8 relative at depth 15 and 1.9e-2 at depth 25, and by depth 29 the
- recovery failed outright.
-
- That is not only an accuracy problem. Bounding boxes that stop shrinking stop
- the intersection finder pruning, so it would grind through thousands of pairs
- per level; fixing this cut the test suite from 205s to 87s.
-
- atan2 also removes a cliff. The old sign came from Math.sign of the cross
- product, which for nearly parallel vectors could round to zero or to the
- wrong sign; a flipped sign then met `if (fS && deltaTheta < 0) deltaTheta +=
- TAU` in arcSegmentToCenter and turned a hair-thin arc into a nearly complete
- one. atan2 carries the sign itself, and returns pi for antiparallel vectors
- without needing the special case that used to be here.
-*/
+// The cross and dot products give the sine and cosine of the turn up to
+// a common scale. atan2 preserves its sign and resolves small angles
+// between nearly parallel vectors during repeated arc subdivision.
 export function vectorAngle(u: [number, number], v: [number, number]) {
     return Math.atan2(u[0] * v[1] - u[1] * v[0], vec2.dot(u, v));
+}
+
+function quadraticRoots(a: number, b: number, c: number): number[] {
+    if (a === 0) return b === 0 ? [] : [-c / b];
+    const d = b * b - 4 * a * c;
+    if (d < 0) return [];
+    const q = -(b + (b < 0 ? -1 : 1) * Math.sqrt(d)) / 2;
+    return q === 0 ? [-b / (2 * a)] : [q / a, c / q];
+}
+
+/** Interior stationary parameters of a scalar quadratic or cubic Bezier, in order. */
+export function bezierExtrema([a, b, c, d]: number[]): number[] {
+    const roots =
+        d === undefined
+            ? quadraticRoots(0, a - 2 * b + c, b - a)
+            : quadraticRoots(
+                  -a + 3 * b - 3 * c + d,
+                  2 * (a - 2 * b + c),
+                  b - a,
+              );
+    return roots.filter((t) => t > 0 && t < 1).sort((a, b) => a - b);
 }

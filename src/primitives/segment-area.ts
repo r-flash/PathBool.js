@@ -1,4 +1,8 @@
-import { arcSegmentToCenter, PathSegment } from "./PathSegment";
+import {
+    arcSegmentToCenter,
+    PathSegment,
+    translateSegment,
+} from "./PathSegment";
 import { Vector } from "./Vector";
 
 const binomial = [
@@ -12,11 +16,7 @@ const binomial = [
 
 /** Contribution to the signed area integral, relative to a nearby origin. */
 export function segmentArea(segment: PathSegment, origin: Vector): number {
-    const seg = segment.map((value) =>
-        Array.isArray(value)
-            ? [value[0] - origin[0], value[1] - origin[1]]
-            : value,
-    ) as PathSegment;
+    const seg = translateSegment(segment, -origin[0], -origin[1]);
     if (seg[0] === "A") {
         const start = seg[1],
             end = seg[7],

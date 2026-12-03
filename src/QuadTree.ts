@@ -4,11 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 import { lineSegmentAABBIntersect } from "./intersections/line-segment-AABB";
-import {
-    AABB,
-    boundingBoxesOverlap,
-    mergeBoundingBoxes,
-} from "./primitives/AABB";
+import { AABB, boundingBoxesOverlap } from "./primitives/AABB";
 import { Vector } from "./primitives/Vector";
 
 type LineSegment = [Vector, Vector];

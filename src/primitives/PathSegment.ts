@@ -5,7 +5,7 @@
  */
 import { mat2, mat2d, vec2 } from "gl-matrix";
 
-import { assertCondition, assertUnreachableValue } from "../assert";
+import { assertUnreachableValue } from "../assert";
 import { NEARLY_LINEAR_EPS } from "../config";
 import { deg2rad, lerp, TAU, vectorAngle } from "../util/math";
 import {
@@ -15,7 +15,7 @@ import {
     extendBoundingBox,
     mergeBoundingBoxes,
 } from "./AABB";
-import { createVector, Vector } from "./Vector";
+import { createVector, Vector, vectorsEqual } from "./Vector";
 
 export type PathLineSegment = ["L", Vector, Vector];
 
@@ -113,19 +113,8 @@ export function isNearlyLinearSegment(
     const b = getEndPoint(seg);
     const dx = b[0] - a[0];
     const dy = b[1] - a[1];
-    /*
-     Coincident endpoints do not make a curve degenerate. A cubic that closes
-     on itself is a loop -- exactly what splitting at a self-intersection
-     produces -- and it can enclose as much area as it likes. Treating one as
-     linear collapsed it to a point everywhere: its bounding box, every sample
-     of it, its tangent, and its halves when split.
-
-     For a line and for an arc it really is degenerate, though; SVG omits an
-     arc whose endpoints coincide. The Q and C cases below need no separate
-     test, because pointLineDistance measures from the start point when the
-     chord has no length, so a curve whose control points sit on top of its
-     endpoints is still reported as linear.
-    */
+    // A closed cubic can enclose area. When its chord has negligible length,
+    // pointLineDistance measures each control’s distance from the start.
     const chordIsDegenerate = dx * dx + dy * dy <= eps * eps;
 
     switch (seg[0]) {
@@ -266,6 +255,30 @@ export function normalizeArcSegment(seg: PathArcSegment): PathArcSegment {
     return ["A", seg[1], rx, ry, phi, seg[5], seg[6], seg[7]];
 }
 
+export function translateSegment(
+    seg: PathSegment,
+    dx: number,
+    dy: number,
+): PathSegment {
+    return seg.map((value) =>
+        Array.isArray(value) ? [value[0] + dx, value[1] + dy] : value,
+    ) as PathSegment;
+}
+
+// SVG omits an arc with equal endpoints. A closed Bezier can still enclose area.
+export function isPointSegment(seg: PathSegment): boolean {
+    const start = seg[1];
+    if (!vectorsEqual(start, getEndPoint(seg))) return false;
+    switch (seg[0]) {
+        case "C":
+            return vectorsEqual(start, seg[2]) && vectorsEqual(start, seg[3]);
+        case "Q":
+            return vectorsEqual(start, seg[2]);
+        default:
+            return true;
+    }
+}
+
 export function getStartPoint(seg: PathSegment): Vector {
     return seg[1];
 }
@@ -351,17 +364,9 @@ export const arcSegmentToCenter = (() => {
         // https://svgwg.org/svg2-draft/implnote.html#ArcCorrectionOutOfRangeRadii
         rx = Math.abs(rx);
         ry = Math.abs(ry);
-        /*
-         No epsilon is added to lambda, deliberately. The rounding it might
-         seem to call for is lambda landing a hair below 1 when the radii
-         exactly span the chord, and the `Math.max(0, ...)` on the ratio below
-         already absorbs that. Slack here instead inflates the radii of every
-         arc that genuinely needs the F.6.6 correction, and the centre solve
-         takes a square root of it, so it comes back out magnified: 1e-12 of
-         slack displaces the centre by 5e-7, far enough that a corrected arc no
-         longer lies on the circle it was corrected onto and no longer counts
-         as coincident with it.
-        */
+        // Apply SVG radius correction only when the chord is too long. Padding
+        // lambda would inflate the corrected ellipse and displace its center.
+        // The center calculation clamps a negative radicand caused by roundoff.
         const lambda = x1Prime2 / rx2 + y1Prime2 / ry2;
         if (lambda > 1) {
             const lambdaSqrt = Math.sqrt(lambda);
@@ -511,7 +516,7 @@ export const samplePathSegmentAtInto = (() => {
                     centerParametrization;
                 const theta = theta1 + t * deltaTheta;
                 vec2.set(p, rx * Math.cos(theta), ry * Math.sin(theta));
-                // Degrees to radians, as in arcSegmentFromCenter above.
+                // SVG stores the ellipse rotation in degrees.
                 vec2.rotate(p, p, [0, 0], deg2rad(phi));
                 vec2.add(p, p, center);
                 break;
@@ -705,19 +710,9 @@ function cubicBoundingInterval(p0: number, p1: number, p2: number, p3: number) {
     const b = 6 * (p0 - 2 * p1 + p2);
     const c = 3 * (p1 - p0);
 
-    /*
-     `a` vanishes whenever 3*(p1 - p2) === p0 - p3, which every cubic that is
-     symmetric in this coordinate satisfies — p1 === p2 with p0 === p3. That is
-     an ordinary shape, not a corner case: any symmetric arch or loop.
-
-     Rounding leaves `a` at about 1e-16 rather than exactly zero, so the old
-     `a === 0` test never fired and the quadratic formula went ahead and
-     divided by the noise. For the control values -0.6, 1.4, 1.4, -0.6 it
-     returned t = 0.889 where the extreme is at 0.5, and the interval came back
-     as -0.6 .. -0.0074 for a curve reaching 0.9. Comparing `a` against the
-     other coefficients instead of against zero is what makes the test mean
-     anything; below that the derivative is linear and has one root.
-    */
+    // A symmetric arch has a linear derivative in its symmetric coordinate.
+    // Roundoff can leave a tiny quadratic coefficient. Solving the linear
+    // equation at that scale preserves the extremum at the arch’s midpoint.
     if (Math.abs(a) <= 1e-12 * Math.max(Math.abs(b), Math.abs(c))) {
         if (b !== 0) consider(-c / b);
         return [min, max];
@@ -764,21 +759,8 @@ function quadraticBoundingInterval(p0: number, p1: number, p2: number) {
     return [min, max];
 }
 
-function inInterval(x: number, x0: number, x1: number) {
-    const mapped = (x - x0) / (x1 - x0);
-    return 0 <= mapped && mapped <= 1;
-}
-
-/*
- Whether an arc sweeping from `theta1` to `theta2` passes through `target`,
- which is an angle in the same measure, up to whole turns.
-
- A sweep is at most one full turn, so at most one representative of `target`
- can fall inside it: lift `target` to the first one at or above the low end
- and ask whether it is still below the high end. That replaces testing a
- couple of hand-picked representatives, which could not cover every way a
- sweep straddles the branch cut.
-*/
+// A sweep spans at most one revolution. Shift the target by whole turns
+// to the first equivalent angle at or beyond the start of the sorted interval.
 function sweepContainsAngle(target: number, theta1: number, theta2: number) {
     const lo = Math.min(theta1, theta2);
     const hi = Math.max(theta1, theta2);
@@ -853,22 +835,9 @@ export function pathSegmentBoundingBox(seg: PathSegment): AABB {
                     boundingBoxAroundPoint(seg[1], 0),
                     seg[7],
                 );
-                /*
-                 The four axis extremes, as angles in the parametrization's
-                 own frame.
-
-                 With rx === ry the parametrization angle is measured in the
-                 ellipse's frame and only then turned by phi, so the extreme
-                 the world sees at angle a is reached at a - phi. Testing the
-                 unturned angles let a small arc claim an extreme it never
-                 goes near: written with phi = 45 a circle's arc came out with
-                 a box 8.8 times its own chord, and 20 times at phi = 135.
-                 Boxes that big are still correct, but they stop the
-                 intersection finder pruning anything.
-
-                 phi is 0 in the other case this branch handles, so the offset
-                 simply vanishes there.
-                */
+                // For a circle, a world-axis extremum at angle a occurs at parameter
+                // angle a − phi. An axis-aligned ellipse has phi = 0. Include only
+                // those extrema reached by the arc’s sweep.
                 const offset = deg2rad(phi);
                 const extremes: [number, Vector][] = [
                     [Math.PI - offset, [center[0] - rx, center[1]]],
@@ -899,7 +868,7 @@ export function pathSegmentBoundingBox(seg: PathSegment): AABB {
                 );
             }
 
-            // TODO: don't convert to cubics
+            // Approximate the bounds of a rotated, noncircular ellipse with short cubic arcs.
             const cubics = arcSegmentToCubics(seg, Math.PI / 16);
             let boundingBox: AABB | null = null;
             for (const seg of cubics) {
@@ -908,10 +877,7 @@ export function pathSegmentBoundingBox(seg: PathSegment): AABB {
                     pathSegmentBoundingBox(seg),
                 );
             }
-            if (!boundingBox) {
-                return boundingBoxAroundPoint(seg[1], 0); //  TODO: what to do here?
-            }
-            return boundingBox;
+            return boundingBox ?? boundingBoxAroundPoint(seg[1], 0);
         }
     }
 }

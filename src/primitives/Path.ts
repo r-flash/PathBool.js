@@ -89,8 +89,7 @@ export function* pathFromCommands(
                 break;
             case "Z":
             case "z":
-                if (!lastPoint) badSequence();
-                if (!firstPoint) badSequence(); // TODO: really?
+                if (!lastPoint || !firstPoint) badSequence();
                 yield ["L", lastPoint, firstPoint];
                 lastPoint = firstPoint;
                 lastControlPoint = null;

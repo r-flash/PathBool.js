@@ -33,6 +33,8 @@ import {
 import { Path } from "./primitives/Path";
 import {
     getEndPoint,
+    translateSegment,
+    isPointSegment,
     getStartPoint,
     PathSegment,
     isNearlyLinearSegment,
@@ -49,7 +51,7 @@ import { createVector, Vector, vectorsEqual } from "./primitives/Vector";
 import { segmentArea } from "./primitives/segment-area";
 import { countIf, hasOwn, memoizeWeak } from "./util/generic";
 import { map } from "./util/iterators";
-import { linMap } from "./util/math";
+import { bezierExtrema, linMap } from "./util/math";
 import { orientation } from "./util/orientation";
 
 const TAU_ANGLE = 2 * Math.PI;
@@ -385,24 +387,7 @@ function splitLinearBeziers(edges: MajorGraphEdgeStage1[]) {
             Math.abs(end[0] - start[0]) >= Math.abs(end[1] - start[1]) ? 0 : 1;
         const values = points.map((p) => p[axis] - start[axis]);
         const scale = Math.max(...values.map(Math.abs));
-        const [p0, p1, p2, p3] = values.map((v) => v / scale);
-        const a = seg[0] === "C" ? -p0 + 3 * p1 - 3 * p2 + p3 : 0;
-        const b = (p0 - 2 * p1 + p2) * (seg[0] === "C" ? 2 : 1);
-        const c = p1 - p0;
-        const roots: number[] = [];
-        if (a === 0) {
-            if (b !== 0) roots.push(-c / b);
-        } else {
-            const discriminant = b * b - 4 * a * c;
-            if (discriminant >= 0) {
-                const q = -(b + (b < 0 ? -1 : 1) * Math.sqrt(discriminant)) / 2;
-                roots.push(q / a);
-                if (q !== 0) roots.push(c / q);
-            }
-        }
-        const cuts = [...new Set(roots.filter((t) => t > 0 && t < 1))].sort(
-            (a, b) => a - b,
-        );
+        const cuts = [...new Set(bezierExtrema(values.map((v) => v / scale)))];
         const vertices = [
             start,
             ...cuts.map((t) => samplePathSegmentAt(seg, t)),
@@ -2134,16 +2119,6 @@ export type PathBooleanInput = {
     fillRule: FillRule;
 };
 
-function translateSegment(
-    seg: PathSegment,
-    dx: number,
-    dy: number,
-): PathSegment {
-    return seg.map((value) =>
-        Array.isArray(value) ? [value[0] + dx, value[1] + dy] : value,
-    ) as PathSegment;
-}
-
 function signedPathArea(path: Path): number {
     if (!path.length) return 0;
     const origin = getStartPoint(path[0]);
@@ -2172,13 +2147,7 @@ export class PathBoolean {
         // Restoring the origin can round distinct controls to one output point.
         // Remove only exact collapses; coincident endpoints alone do not make
         // a Bezier loop empty. SVG arcs with coincident endpoints are omitted.
-        const restored = translated.filter((seg) => {
-            const points =
-                seg[0] === "A" ? [seg[1], seg[7]] : (seg.slice(1) as Vector[]);
-            return points.some(
-                (p) => p[0] !== points[0][0] || p[1] !== points[0][1],
-            );
-        });
+        const restored = translated.filter((seg) => !isPointSegment(seg));
         if (this.origin[0] !== 0 || this.origin[1] !== 0) {
             // Adding the offset rounds coordinates to the output's precision.
             // For a very thin region that can reverse its signed area. Keep

@@ -3,10 +3,7 @@
  *
  * SPDX-License-Identifier: MIT
  */
-import { vec2 } from "gl-matrix";
-
-import { Epsilons } from "../config";
-import { NEARLY_LINEAR_EPS } from "../config";
+import { Epsilons, NEARLY_LINEAR_EPS } from "../config";
 import {
     AABB,
     boundingBoxesOverlap,
@@ -14,6 +11,8 @@ import {
 } from "../primitives/AABB";
 import {
     arcSegmentToCenter,
+    getEndPoint,
+    translateSegment,
     PathSegment,
     pathSegmentBoundingBox,
     isNearlyLinearSegment,
@@ -104,16 +103,7 @@ function subdivideIntersectionSegment(
 }
 
 function pathSegmentToLineSegment(seg: PathSegment): [Vector, Vector] {
-    switch (seg[0]) {
-        case "L":
-            return [seg[1], seg[2]];
-        case "C":
-            return [seg[1], seg[4]];
-        case "Q":
-            return [seg[1], seg[3]];
-        case "A":
-            return [seg[1], seg[7]];
-    }
+    return [seg[1], getEndPoint(seg)];
 }
 
 function intersectionSegmentsOverlap(
@@ -145,42 +135,27 @@ export function segmentsEqual(
     seg1: PathSegment,
     eps: number,
 ): boolean {
-    const type = seg0[0];
-
-    if (seg1[0] !== type) return false;
-
-    switch (type) {
-        case "L":
-            return (
-                vectorsEqual(seg0[1], seg1[1], eps) &&
-                vectorsEqual(seg0[2], seg1[2] as Vector, eps)
-            );
-        case "C":
-            return (
-                vectorsEqual(seg0[1], seg1[1], eps) &&
-                vectorsEqual(seg0[2], seg1[2] as Vector, eps) &&
-                vectorsEqual(seg0[3], seg1[3] as Vector, eps) &&
-                vectorsEqual(seg0[4], seg1[4] as Vector, eps)
-            );
-        case "Q":
-            return (
-                vectorsEqual(seg0[1], seg1[1], eps) &&
-                vectorsEqual(seg0[2], seg1[2] as Vector, eps) &&
-                vectorsEqual(seg0[3], seg1[3] as Vector, eps)
-            );
-        case "A": {
-            return (
-                vectorsEqual(seg0[1], seg1[1], eps) &&
-                Math.abs(seg0[2] - (seg1[2] as number)) < eps &&
-                Math.abs(seg0[3] - (seg1[3] as number)) < eps &&
-                (Math.abs(seg0[2] - seg0[3]) < eps ||
-                    Math.abs(seg0[4] - (seg1[4] as number)) < eps) && // TODO: Handle rotations by Pi/2.
-                seg0[5] === seg1[5] &&
-                seg0[6] === seg1[6] &&
-                vectorsEqual(seg0[7], seg1[7] as Vector, eps)
-            );
-        }
+    if (seg0[0] !== seg1[0]) return false;
+    if (seg0[0] === "A" && seg1[0] === "A") {
+        // Rotation of a circular arc leaves its shape unchanged. Elliptical
+        // arcs entering the graph have their radii and rotation normalized.
+        return (
+            vectorsEqual(seg0[1], seg1[1], eps) &&
+            Math.abs(seg0[2] - seg1[2]) < eps &&
+            Math.abs(seg0[3] - seg1[3]) < eps &&
+            (Math.abs(seg0[2] - seg0[3]) < eps ||
+                Math.abs(seg0[4] - seg1[4]) < eps) &&
+            seg0[5] === seg1[5] &&
+            seg0[6] === seg1[6] &&
+            vectorsEqual(seg0[7], seg1[7], eps)
+        );
     }
+    // Line and Bezier tuples contain only points after the segment type.
+    for (let i = 1; i < seg0.length; i++) {
+        if (!vectorsEqual(seg0[i] as Vector, seg1[i] as Vector, eps))
+            return false;
+    }
+    return true;
 }
 
 function lineSegmentsCollinear(
@@ -236,40 +211,9 @@ type Candidate = {
     gap: number;
 };
 
-/*
- Collapses the many reports a single crossing can generate back into one.
-
- Where two curves meet at a shallow angle, subdivision cannot separate the
- crossing from its surroundings: it keeps bisecting until the leaves are
- straight enough to intersect as lines, and then a whole run of neighbouring
- leaf pairs each report a hit. A circle against the cubic that approximates it
- produced 146 points across the two paths where 8 are geometrically possible,
- and every spurious one becomes a vertex, an edge, and eventually a sliver
- face — that case ended up with 103 faces claiming to be the outer one.
-
- Two reports are the same crossing when the curves stay within eps.point of
- each other all the way between them. That asks the question directly, in the
- terms the rest of the library already uses for whether two places are the
- same place, and it distinguishes the two situations that matter: curves that
- osculate stay together across the whole run of spurious reports, while curves
- that cross transversally have pulled well apart before the next genuine
- crossing.
-
- Earlier attempts keyed on the subdivision's own leaves instead — their
- adjacency, then their size as a measure of how well a report is placed. Both
- failed, and in opposite directions. Leaves are far finer than the spread of
- reports around an osculating contact, so grouping by them left it in pieces;
- and they are far coarser than the true accuracy of a transversal crossing,
- where the line-line solve inside the leaf is good to the leaf's sagitta
- rather than its width, so grouping by them merged genuinely distinct
- crossings in real-02 and lost five faces.
-
- The representative is the report whose parameters put the two curves closest
- together, not an average of the group. The split points these produce have to
- land within eps.point of each other or the graph will not merge them into a
- single vertex, and averaging across a group spanning 2.7e-4 breaks exactly
- that.
-*/
+// Adjacent subdivision leaves can report the same shallow contact. Sample
+// the distance between the curves along the parameter interval joining two
+// reports. Separation inside that interval distinguishes nearby crossings.
 const SEPARATION_SAMPLES = 8;
 
 // Refine both curve parameters together. A correspondence constrained to a
@@ -333,9 +277,8 @@ function rootUncertainty(
     seg1: PathSegment,
     candidate: Candidate,
 ): [number, number] {
-    // This arithmetic envelope covers polynomial evaluation. Arc sampling
-    // also reconstructs an ellipse and uses transcendental functions, so its
-    // contacts retain the geometric grouping check below.
+    // The polynomial rounding estimate excludes ellipse reconstruction and
+    // trigonometry. For arcs, staysTogether compares sampled distances alone.
     if (seg0[0] === "A" || seg1[0] === "A") return [Infinity, Infinity];
     const a = createVector(),
         b = createVector();
@@ -386,29 +329,9 @@ function staysTogether(
     return true;
 }
 
-/*
- Two arcs of one ellipse, solved rather than subdivided.
-
- Bisection cannot resolve a shared arc: the two curves never separate, so it
- recurses to the leaf size the whole way along the overlap and reports a hit
- from every leaf pair that reaches the bottom. The leaf-level short-circuits
- further down only rescue the case where both sides cover the same extent and
- so halve into matching pieces — a quarter arc against that same quarter arc,
- forwards or reversed. A quarter arc against the 60 degrees of it a neighbour
- shares, or against the semicircle that contains it, never lines up however far
- down the recursion goes, and the entire run is bisected.
-
- The centre parametrization answers it outright. Two arcs lying on one ellipse
- overlap over an interval of angle, which intersects in closed form, and the
- ends of that interval convert straight back to a parameter on each arc. It is
- the curved counterpart of what `lineSegmentsCollinear` does for a pair of
- lines, and the reason sharing a straight edge is cheap where sharing a curved
- one is not.
-
- Returning null means "not a common ellipse, subdivide as usual". An empty
- array is an answer — two arcs of one ellipse whose angles do not meet — and
- not an abstention.
-*/
+// For arcs on a common ellipse, intersect their angular intervals directly.
+// An empty interval means the arcs are disjoint. Return null if this test
+// cannot establish a common ellipse and subdivision must decide.
 const TAU_ARC = 2 * Math.PI;
 
 function coincidentArcIntersection(
@@ -433,8 +356,7 @@ function coincidentArcIntersection(
 
     const biggest = Math.max(c0.rx, c0.ry);
     if (!(biggest > 0)) return null;
-    // How far round the rim `eps.point` reaches. Everything angular below is
-    // measured against this so the test means the same thing at any size.
+    // Convert the point tolerance to an angle using the largest radius.
     const angleEps = eps.point / biggest;
 
     /*
@@ -456,20 +378,9 @@ function coincidentArcIntersection(
         return null;
     }
 
-    /*
-     `theta` is measured in the ellipse's own frame, the one `phi` turns it
-     into, so two arcs of the same circle written with different `phi` have
-     ranges that cannot be compared until both are brought into the world
-     frame. Adding `phi` does exactly that for a circle, where the frame is a
-     symmetry and the world angle is `theta + phi`; and it stays consistent for
-     an ellipse written half a turn around, where `phi + 180` and `theta + pi`
-     name the same point. Those are the only two spellings accepted above.
-
-     Comparing the two ranges without this makes two drawings of one circle
-     look as though their angles never meet. There is no safety net for that:
-     this function is authoritative when it returns an array, so the pair would
-     be reported as not intersecting at all.
-    */
+    // Arc parameters are relative to each ellipse’s rotated axes. Add the
+    // axis rotation before comparing spans so equivalent circles and
+    // half-turned ellipses use a common angular frame.
     const off0 = deg2rad(c0.phi);
     const off1 = deg2rad(c1.phi);
 
@@ -522,19 +433,6 @@ function coincidentArcIntersection(
  endpoints are checked first: they have to cross-match before it is worth
  building the reversed segment at all.
 */
-function segmentEndPoint(seg: PathSegment): Vector {
-    switch (seg[0]) {
-        case "L":
-            return seg[2];
-        case "C":
-            return seg[4];
-        case "Q":
-            return seg[3];
-        case "A":
-            return seg[7];
-    }
-}
-
 function leavesCoincideReversed(
     seg0: PathSegment,
     seg1: PathSegment,
@@ -546,8 +444,8 @@ function leavesCoincideReversed(
     // place rather than through `pathSegmentToLineSegment`, which builds a
     // pair: this runs on every surviving leaf pair of every subdivision.
     if (
-        !vectorsEqual(seg0[1], segmentEndPoint(seg1), eps.point) ||
-        !vectorsEqual(segmentEndPoint(seg0), seg1[1], eps.point)
+        !vectorsEqual(seg0[1], getEndPoint(seg1), eps.point) ||
+        !vectorsEqual(getEndPoint(seg0), seg1[1], eps.point)
     ) {
         return false;
     }
@@ -555,34 +453,10 @@ function leavesCoincideReversed(
     return segmentsEqual(seg0, reversePathSegment(seg1), eps.point);
 }
 
-/*
- Recovers the stretch a group of reports covers, when it covers one at all.
-
- A group whose members stay together over a run is not one crossing seen many
- times over; it is an overlap, and collapsing it to a point dissolves a shared
- boundary. How many reports the group holds says nothing about which of the two
- it is: a coincident pair can come out of grouping as a single report, while
- two curves that merely run close together and cross repeatedly leave several.
- The run's *extent* is the signal, and it is what this reads.
-
- Two segments of the same type that coincide do so under a linear
- correspondence between their parameters: the same arc of the same circle, the
- same stretch of the same line. So the ends of the run are wherever that
- correspondence first leaves either segment's [0, 1] range, and can be solved
- for rather than searched. The outermost reports are no use on their own —
- each sits somewhere inside the last leaf that still overlapped, which is
- `eps.linear` across, where the split has to land within `eps.point` of its
- partner or `findVertices` will not merge the two into one vertex.
-
- Returns null when the group turns out not to describe an overlap, and the
- caller falls back to treating it as a single contact. Every reason to bail is
- checked against the geometry rather than assumed: the correspondence has to be
- well conditioned, the run has to be longer than `eps.point` — otherwise it is
- a point contact wearing a group's clothes — and the two curves have to stay
- within `eps.point` of each other all along the stretch that comes back. The
- correspondence is fitted from two reports, so that last check is what stops a
- bad fit from splitting where there is nothing to split.
-*/
+// For overlapping segments with a linear parameter correspondence, fit the
+// map from the first and last reports. Intersect both parameter domains
+// and sample the proposed overlap to verify the curves coincide. A short
+// or poorly conditioned run falls back to a single contact.
 const OVERLAP_VERIFY_SAMPLES = 16;
 
 function overlapEnds(
@@ -662,18 +536,8 @@ function groupCandidates(
         }
     }
 
-    /*
-     Only same-type pairs are considered for overlap. `findVertices` merges
-     coincident edges with `segmentsEqual`, which compares representations and
-     rejects two spellings of the same curve out of hand — a line against a
-     zero-radius arc, or against a cubic whose controls are collinear, are
-     identical to the last bit and still report as different. Splitting a pair
-     the merge will then refuse to join would leave two edges lying on top of
-     each other bounding nothing between them, which is worse than reporting a
-     single contact where an overlap exists. `lineariseDegenerateSegment` is
-     what brings such pairs to a common spelling early enough for this test to
-     accept them.
-    */
+    // Coincident edges can merge only when their segment representations
+    // match. Input normalization gives straight traversals a common form.
     const sameType = seg0[0] === seg1[0];
 
     return groups.flatMap((group) => {
@@ -683,24 +547,9 @@ function groupCandidates(
     });
 }
 
-/*
- Pins a grouped contact down to where the curves actually meet.
-
- The reports in a group are scattered along the run the subdivision could not
- resolve, and the nearest of them can still sit well off the true contact: on
- the circle-against-its-own-cubic case the best report of one group was 2.4e-5
- away from the tangency. That is small, but splitting both curves there rather
- than at the contact leaves them crossing at a shallow angle instead of
- touching, and the incidence angles at the resulting vertex then differ by
- 1.4e-7 — far too much for the sort to recognize as a tie, so it orders them on
- that instead of on curvature and traces the faces wrongly.
-
- The group brackets the contact, so a golden-section search along the straight
- correspondence between its outermost reports finds it. Only groups with
- something to refine are touched: a single report comes from a leaf pair that
- crossed squarely, where the line-line solve inside the leaf is already as good
- as this could be.
-*/
+// Approximate the contact by minimizing the gap along the parameter line
+// between the outermost reports. Keep the best original report if the
+// golden-section search cannot improve its residual.
 const INV_GOLDEN = (Math.sqrt(5) - 1) / 2;
 
 function refineContact(
@@ -799,14 +648,8 @@ export function pathSegmentIntersection(
     const p = a[1],
         q = b[1];
     const origin = p[0] < q[0] || (p[0] === q[0] && p[1] < q[1]) ? p : q;
-    const local = (seg: PathSegment) =>
-        seg.map((value) =>
-            Array.isArray(value)
-                ? [value[0] - origin[0], value[1] - origin[1]]
-                : value,
-        ) as PathSegment;
-    a = local(a);
-    b = local(b);
+    a = translateSegment(a, -origin[0], -origin[1]);
+    b = translateSegment(b, -origin[0], -origin[1]);
     // Nearby polynomial curves are not necessarily coincident. Bound that
     // comparison by evaluation error, independently of subdivision resolution.
     if (a[0] !== "A" && b[0] !== "A")
@@ -841,13 +684,11 @@ export function pathSegmentIntersection(
 }
 
 function intersectOrdered(
-    origSeg0: PathSegment,
-    origSeg1: PathSegment,
+    seg0: PathSegment,
+    seg1: PathSegment,
     eps: Epsilons,
     resolution: number,
 ): [number, number][] {
-    const seg0 = origSeg0;
-    const seg1 = origSeg1;
     if (seg0[0] === "L" && seg1[0] === "L") {
         const segLine0: [Vector, Vector] = [seg0[1], seg0[2]];
         const segLine1: [Vector, Vector] = [seg1[1], seg1[2]];
@@ -873,7 +714,7 @@ function intersectOrdered(
 
     // https://math.stackexchange.com/questions/20321/how-can-i-tell-when-two-cubic-b%C3%A9zier-curves-intersect
 
-    let pairs: [IntersectionSegment, IntersectionSegment][] = [
+    const pairs: [IntersectionSegment, IntersectionSegment][] = [
         [
             {
                 seg: seg0,
@@ -891,12 +732,11 @@ function intersectOrdered(
     ];
 
     const polynomialPair = seg0[0] !== "A" && seg1[0] !== "A";
-    const coincidenceTolerance = eps.point;
     const candidates: Candidate[] = [];
 
     function pushCandidate(t0: number, t1: number) {
-        const p = samplePathSegmentAt(origSeg0, t0);
-        const q = samplePathSegmentAt(origSeg1, t1);
+        const p = samplePathSegmentAt(seg0, t0);
+        const q = samplePathSegmentAt(seg1, t1);
         candidates.push({
             t0,
             t1,
@@ -908,9 +748,9 @@ function intersectOrdered(
     // subdivision near a tangent can otherwise report only an approximate
     // nearby contact and introduce a spurious short edge.
     for (const t0 of [0, 1]) {
-        const p = t0 ? segmentEndPoint(seg0) : seg0[1];
+        const p = t0 ? getEndPoint(seg0) : seg0[1];
         for (const t1 of [0, 1]) {
-            const q = t1 ? segmentEndPoint(seg1) : seg1[1];
+            const q = t1 ? getEndPoint(seg1) : seg1[1];
             if (p[0] === q[0] && p[1] === q[1]) pushCandidate(t0, t1);
         }
     }
@@ -955,37 +795,14 @@ function intersectOrdered(
     // depth rather than the breadth of a coincident run. No pair is discarded.
     while (pairs.length) {
         const [seg0, seg1] = pairs.pop()!;
-        if (segmentsEqual(seg0.seg, seg1.seg, coincidenceTolerance)) {
-            /*
-                 The two leaves are the same piece of curve. Record how far the
-                 run reaches rather than dropping the pair: `groupCandidates`
-                 recovers the shared stretch from the ends of the reports, so
-                 with nothing recorded here a boundary shared exactly — one
-                 whose parametrizations line up leaf for leaf — yields no
-                 reports along its whole length. Subdividing further is
-                 pointless either way, so the pair stops here.
-                */
+        if (segmentsEqual(seg0.seg, seg1.seg, eps.point)) {
+            // The ends of a coincident leaf delimit a shared boundary.
             pushCandidate(seg0.startParam, seg1.startParam);
             pushCandidate(seg0.endParam, seg1.endParam);
             continue;
         }
 
-        if (
-            leavesCoincideReversed(seg0.seg, seg1.seg, {
-                ...eps,
-                point: coincidenceTolerance,
-            })
-        ) {
-            /*
-                 The same, for a leaf traversed the other way round. It needs a
-                 test of its own because `segmentsEqual` compares endpoints in
-                 order and so never fires on a reversed pair; without it the
-                 subdivision grinds the whole coincident run down to
-                 `eps.linear`, which for a pair sharing a long stretch is
-                 thousands of leaf pairs and seconds of work. The
-                 correspondence crosses over: the start of one leaf is the end
-                 of the other.
-                */
+        if (leavesCoincideReversed(seg0.seg, seg1.seg, eps)) {
             pushCandidate(seg0.startParam, seg1.endParam);
             pushCandidate(seg0.endParam, seg1.startParam);
             continue;
@@ -1011,56 +828,32 @@ function intersectOrdered(
 
         if (isLinear0 && isLinear1) {
             pushLineSegmentIntersection(seg0, seg1);
-        } else {
-            let subdivided0: IntersectionSegment[];
-            let subdivided1: IntersectionSegment[];
+            continue;
+        }
 
-            if (!isLinear0 && !isLinear1) {
-                /*
-                     Split only the larger piece when their boxes differ. In
-                     addition to avoiding an unnecessary four-way product,
-                     this lets an exact De Casteljau child meet the unsplit
-                     copy of that child on the next iteration, where
-                     `segmentsEqual` recognizes the coincident run outright.
-                     Splitting both sides forever preserves their 2:1
-                     parameter-size ratio and reduces an identical curve to
-                     thousands of leaves before discovering the same fact.
-                    */
-                const extent0 = boundingBoxMaxExtent(seg0.boundingBox);
-                const extent1 = boundingBoxMaxExtent(seg1.boundingBox);
-                if (extent0 > extent1) {
-                    subdivided0 = subdivideIntersectionSegment(seg0);
-                    subdivided1 = [seg1];
-                } else if (extent1 > extent0) {
-                    subdivided0 = [seg0];
-                    subdivided1 = subdivideIntersectionSegment(seg1);
-                } else {
-                    subdivided0 = subdivideIntersectionSegment(seg0);
-                    subdivided1 = subdivideIntersectionSegment(seg1);
-                }
-            } else {
-                subdivided0 = isLinear0
-                    ? [seg0]
-                    : subdivideIntersectionSegment(seg0);
-                subdivided1 = isLinear1
-                    ? [seg1]
-                    : subdivideIntersectionSegment(seg1);
-            }
-
-            for (const seg0 of subdivided0) {
-                for (const seg1 of subdivided1) {
-                    if (intersectionSegmentsOverlap(seg0, seg1, eps)) {
-                        pairs.push([seg0, seg1]);
-                    }
-                }
+        // Split the larger unresolved piece, or both on a tie. This lets a
+        // subdivided curve meet an identical unsplit child on the next visit.
+        let split0 = !isLinear0;
+        let split1 = !isLinear1;
+        if (split0 && split1) {
+            const extent0 = boundingBoxMaxExtent(seg0.boundingBox);
+            const extent1 = boundingBoxMaxExtent(seg1.boundingBox);
+            if (extent0 < extent1) split0 = false;
+            if (extent1 < extent0) split1 = false;
+        }
+        const parts0 = split0 ? subdivideIntersectionSegment(seg0) : [seg0];
+        const parts1 = split1 ? subdivideIntersectionSegment(seg1) : [seg1];
+        for (const a of parts0) {
+            for (const b of parts1) {
+                if (intersectionSegmentsOverlap(a, b, eps)) pairs.push([a, b]);
             }
         }
     }
 
     return groupCandidates(
-        origSeg0,
-        origSeg1,
-        candidates.map((c) => refineRoot(origSeg0, origSeg1, c)),
+        seg0,
+        seg1,
+        candidates.map((c) => refineRoot(seg0, seg1, c)),
         eps,
     );
 }
