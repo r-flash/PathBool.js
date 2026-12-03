@@ -30,7 +30,7 @@ npm install path-bool
 
 ```shell
 npm run build
-# or with asserts:
+# Keep assertions in the full ESM and UMD bundles.
 npm run build-dev
 ```
 
@@ -43,30 +43,26 @@ A snippet of possible usage:
 ```ts
 import * as PathBool from "path-bool";
 
-// initialize path from SVG path data...
-const pathA = PathBool.pathFromPathData("M0,0 C...");
-// ...or from an array of SVG path commands...
-const pathA = PathBool.pathFromCommands([["M", [0, 0]], ["C", [/*...*/], /*...*/]/*...*/]);
-// ...or directly from path segments (L, C, Q, or A with the start point prepended)
-const pathA = [["C", [0, 0], [/*...*/], /*...*/], /*...*/];
+const square = PathBool.pathFromPathData("M0 0 H4 V4 H0 Z");
+const triangle = [...PathBool.pathFromCommands([
+    ["M", [2, 0]], ["L", [6, 0]], ["L", [2, 4]], ["Z"],
+])];
 
-const fillRuleA = PathBool.FillRule.EvenOdd;
-const pathB = PathBool.pathFromPathData("M0,0 C...");
-const fillRuleB = PathBool.FillRule.NonZero;
-
-// Build the arrangement once from any number of { path, fillRule } inputs...
 const pathBoolean = new PathBool.PathBoolean([
-    { path: pathA, fillRule: fillRuleA },
-    { path: pathB, fillRule: fillRuleB },
+    { path: square, fillRule: PathBool.FillRule.EvenOdd },
+    { path: triangle, fillRule: PathBool.FillRule.NonZero },
 ]);
 
-// ...then select results for one or more operations (the heavy work is reused).
+// Each operation reuses the arrangement built by the constructor.
 const result = pathBoolean.get(PathBool.PathBooleanOperation.Union);
 const fractured = pathBoolean.get(PathBool.PathBooleanOperation.Fracture);
 
-console.log(result.map(PathBool.pathToPathData));
-console.log(result.map(PathBool.pathToCommands));
+console.log(result.map(path => PathBool.pathToPathData(path)));
+console.log(result.map(path => [...PathBool.pathToCommands(path)]));
 ```
+
+You can also supply segment arrays directly. Each segment includes its start point.
+For example, the triangle’s first edge is `["L", [2, 0], [6, 0]]`.
 
 The asymmetric operations generalize to more than two inputs by a left-fold
 ("first path vs. the rest"): `Difference` is the first path minus the union of
