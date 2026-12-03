@@ -1,17 +1,17 @@
-# Written by scripts/generate-corpus.mjs. Prettier and the generator disagree
+# Written by tests/corpus/tools/generate-corpus.mjs. Prettier and the generator disagree
 # about array formatting, so letting prettier touch these means the next
 # `npm run gen-corpus` flips them straight back.
-src/__fixtures__/generated/manifest.json
-src/__fixtures__/generated/*/
+tests/corpus/fixtures/generated/manifest.json
+tests/corpus/fixtures/generated/*/
 
 # The hand-maintained expected-failures*.json files at that level are not
 # listed here on purpose — those stay formatted.
 
 # Scraper output and recorded collection statistics.
-src/__fixtures__/artworks/manifest.json
+tests/corpus/fixtures/artworks/manifest.json
 
 # Test renders, downloaded inputs, worker snapshots and reports.
-src/__fixtures__/**/test-results/
+tests/**/test-results/
 .cache/
 coverage/
 .nyc_output/

@@ -2,12 +2,8 @@
 export default {
     testEnvironment: "node",
     transform: {
-        "^.+.tsx?$": ["ts-jest", {}],
+        "^.+\\.tsx?$": ["ts-jest", { tsconfig: "tests/tsconfig.json" }],
     },
-    roots: ["<rootDir>/src/"],
-    // Shared helpers for the corpus suites; not test files themselves.
-    testPathIgnorePatterns: [
-        "/node_modules/",
-        "<rootDir>/src/__tests__/support/",
-    ],
+    roots: ["<rootDir>/tests/"],
+    testMatch: ["**/*.test.ts"],
 };

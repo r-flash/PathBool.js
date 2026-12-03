@@ -1,8 +1,8 @@
 /node_modules/
 /dist/types/
-/src/__fixtures__/visual-tests/*/test-results/
-/src/__fixtures__/visual-tests-variadic/*/test-results/
-/src/__fixtures__/regressions/**/test-results/
+/tests/visual/fixtures/binary/*/test-results/
+/tests/visual/fixtures/variadic/*/test-results/
+/tests/regressions/fixtures/**/test-results/
 /.idea/
 /coverage/
 /docs/js/types/
@@ -20,8 +20,8 @@
 !/dist/path-bool.core.umd.cjs
 !/dist/path-bool.core.umd.cjs.map
 # Rebuilt by npm run gen-corpus (also runs before npm test).
-/src/__fixtures__/generated/*
-!/src/__fixtures__/generated/README.md
-!/src/__fixtures__/generated/expected-failures*.json
+/tests/corpus/fixtures/generated/*
+!/tests/corpus/fixtures/generated/README.md
+!/tests/corpus/fixtures/generated/expected-failures*.json
 
 /.cache/path-bool/

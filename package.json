@@ -51,15 +51,15 @@
         "build-fuzz": "rollup -c fuzzing/rollup.config.js",
         "watch": "NODE_ENV=development rollup -c -w",
         "test": "jest",
-        "test:correctness": "node scripts/run-contained.mjs node scripts/run-correctness.mjs",
+        "test:correctness": "node tests/corpus/tools/run-contained.mjs node tests/corpus/tools/run-correctness.mjs",
         "bench": "node ./bench/path-boolean-bench.mjs",
-        "gen-corpus": "node ./scripts/generate-corpus.mjs",
-        "pretty": "prettier --write ./src",
+        "gen-corpus": "node ./tests/corpus/tools/generate-corpus.mjs",
+        "pretty": "prettier --write ./src ./tests",
         "fuzz": "npm run build-fuzz && jsfuzz --only-ascii=true fuzzing/target.cjs fuzzing/corpus",
-        "pretest": "npm run gen-corpus && node scripts/build-corpus.mjs",
-        "scrape-paths": "node scripts/scrape-paths.mjs",
-        "test:artwork-corpus": "node scripts/run-artwork-corpus.mjs",
-        "test:corpus-tools": "node --test --test-isolation=none scripts/corpus/*.test.mjs"
+        "pretest": "npm run gen-corpus && node tests/corpus/tools/build-corpus.mjs",
+        "scrape-paths": "node tests/corpus/tools/scrape-paths.mjs",
+        "test:artwork-corpus": "node tests/corpus/tools/run-artwork-corpus.mjs",
+        "test:corpus-tools": "node --test --test-isolation=none tests/corpus/tools/*.test.mjs"
     },
     "dependencies": {
         "gl-matrix": "^3.4.4"

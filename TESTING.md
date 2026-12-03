@@ -22,10 +22,19 @@ npm test
 This runs tests of individual functions, regressions for reported bugs,
 comparisons with saved SVG results, and checks over generated input paths.
 Jest is the test runner; ts-jest lets it run tests written in TypeScript.
-A test suite is a collection of tests, usually one file under `src/__tests__/`.
+Each Jest suite is a `*.test.ts` file under [tests/](tests/). Choose its directory by what it checks.
 
-To check types without running tests, use `npx tsc --noEmit`. It checks the
-source tree, including tests; generated build files are excluded.
+| Directory | Put a test here when it checks |
+| --- | --- |
+| [unit/](tests/unit/) | An individual function, graph invariant, or public API behavior |
+| [properties/](tests/properties/) | A relationship that should hold across inputs or operations |
+| [regressions/](tests/regressions/) | A specific previously observed failure |
+| [visual/](tests/visual/) | Results against saved SVGs, or how the comparison renders them |
+| [corpus/](tests/corpus/) | Results across generated or collected inputs, or the tools that prepare and check them |
+
+Keep inputs in the owning directory’s `fixtures/` folder and helpers in its `support/` folder. Helpers used across families go in `tests/support/`.
+
+To check types without running tests, use `npx tsc --noEmit -p tests` for both library and test code.
 
 Before starting Jest, npm automatically runs the `pretest` script. It generates
 the synthetic input paths and compiles copies of the library for tests that run
@@ -34,7 +43,7 @@ library yourself when using `npm test`. This preparation also happens when
 running only part of the tests. It requires no artwork downloads.
 
 ```shell
-npm test -- src/__tests__/robustness-tests.ts # run one test file
+npm test -- tests/properties/robustness.test.ts # run one test file
 npm test -- -t "symmetry"                     # run tests with matching names
 npm test -- --runInBand                       # run test files one at a time
 npm test -- --coverage                        # report which source code the tests execute
@@ -67,35 +76,36 @@ checks that throw an error when an internal assumption is violated, such as an
 edge missing its reverse edge. Some tests deliberately break those structures
 to verify that the assertions detect them.
 
-The following files are under [`src/__tests__/`](src/__tests__/):
+The following files are under [`tests/`](tests/):
 
 | Test file | What it checks |
 | --- | --- |
-| `robustness-tests.ts` | Repeating an operation gives the same result; swapping inputs preserves union/intersection; empty inputs and retraced segments behave correctly. Path comparisons allow reversed direction and a different starting segment. |
-| `shape-builder.test.ts` | `getFaces()` enumerates regions and `buildShape()` merges selected regions correctly, including holes, empty selections and invalid indices. |
-| `invariants.test.ts`, `assertion-error.test.ts` | Assertions detect broken graph links and reverse-edge pairs; development diagnostics detect non-planar arrangements, invalid exterior faces and unresolved intersection parameters; disabling them removes these checks. Error types and messages are checked. |
-| `arc-bounding-box.test.ts`, `cubic-bounding-box.test.ts` | Bounding boxes contain sampled curve points without being unnecessarily large. |
-| `smooth-commands.test.ts` | Smooth SVG commands reflect a previous control point only within the matching curve family. |
-| `artwork-regressions.test.ts` | Reduced artwork contacts preserve topology; production area and raster checks detect reversed, missing and overlapping regions; collinear overshoots cancel; output restoration omits exact collapses; large connected arrangements avoid stack exhaustion. |
-| `path-segment-parameterization.test.ts` | Straight cubics and quadratics retain polynomial sampling, tangents, extrema and subdivision. Endpoint samples preserve the supplied coordinates exactly. |
-| `graph-regressions.test.ts` | Shallow crossings, short edges between nearby intersections, and contacts with matching endpoint derivatives preserve partition areas and orientation. |
-| `line-contacts.test.ts` | Parallel lines, endpoint crossings, stationary contacts and nearly tangent circular arcs retain distinct intersections. |
-| `segment-area.test.ts` | Analytic face areas remain accurate for curved boundaries, translated thin regions and short arcs. |
-| `mixed-scale.test.ts` | Crossings near the endpoint of a long segment survive splitting; output coordinate restoration preserves thin-region winding; a retained fuzz input preserves valid path connectivity. |
-| `partition-render.test.ts` | Visual partition checks ignore path painting order while detecting missing internal boundaries. |
-| `intersection-grouping.test.ts` | Duplicate reports of one crossing are merged; nearby distinct crossings stay separate. |
-| `arc-and-winding-normalization.test.ts` | Equivalent arc parameters describe the same geometry; omitted arcs and opposite traversals cancel correctly. |
-| `closed-loop-cubic.test.ts` | Curves that enclose a region survive sampling, splitting and boolean operations; curves that merely retrace a line disappear. |
-| `scale-invariance.test.ts` | Scaling inputs across a range of sizes preserves operation areas after dividing by the scale squared. |
-| `malformed-geometry.test.ts` | Collapsed geometry is distinguished from genuine tiny curves; checks of output paths detect degenerate segments and open loops. |
+| `properties/robustness.test.ts` | Repeating an operation gives the same result; swapping inputs preserves union/intersection; empty inputs and retraced segments behave correctly. Path comparisons allow reversed direction and a different starting segment. |
+| `unit/shape-builder.test.ts` | `getFaces()` enumerates regions and `buildShape()` merges selected regions correctly, including holes, empty selections and invalid indices. |
+| `unit/invariants.test.ts`, `unit/assertion-error.test.ts` | Assertions detect broken graph links and reverse-edge pairs; development diagnostics detect non-planar arrangements, invalid exterior faces and unresolved intersection parameters; disabling them removes these checks. Error types and messages are checked. |
+| `unit/arc-bounding-box.test.ts`, `unit/cubic-bounding-box.test.ts` | Bounding boxes contain sampled curve points without being unnecessarily large. |
+| `unit/smooth-commands.test.ts` | Smooth SVG commands reflect a previous control point only within the matching curve family. |
+| `regressions/issue-3.test.ts` | Reproduces the reported exclusions with retraced edges. |
+| `regressions/artwork-regressions.test.ts` | Reduced artwork contacts preserve topology; production area and raster checks detect reversed, missing and overlapping regions; collinear overshoots cancel; output restoration omits exact collapses; large connected arrangements avoid stack exhaustion. |
+| `unit/path-segment-parameterization.test.ts` | Straight cubics and quadratics retain polynomial sampling, tangents, extrema and subdivision. Endpoint samples preserve the supplied coordinates exactly. |
+| `regressions/graph-regressions.test.ts` | Shallow crossings, short edges between nearby intersections, and contacts with matching endpoint derivatives preserve partition areas and orientation. |
+| `unit/line-contacts.test.ts` | Parallel lines, endpoint crossings, stationary contacts and nearly tangent circular arcs retain distinct intersections. |
+| `unit/segment-area.test.ts` | Analytic face areas remain accurate for curved boundaries, translated thin regions and short arcs. |
+| `regressions/mixed-scale.test.ts` | Crossings near the endpoint of a long segment survive splitting; output coordinate restoration preserves thin-region winding; a retained fuzz input preserves valid path connectivity. |
+| `visual/partition-render.test.ts` | Visual partition checks ignore path painting order while detecting missing internal boundaries. |
+| `unit/intersection-grouping.test.ts` | Duplicate reports of one crossing are merged; nearby distinct crossings stay separate. |
+| `unit/arc-and-winding-normalization.test.ts` | Equivalent arc parameters describe the same geometry; omitted arcs and opposite traversals cancel correctly. |
+| `regressions/closed-loop-cubic.test.ts` | Curves that enclose a region survive sampling, splitting and boolean operations; curves that merely retrace a line disappear. |
+| `properties/scale-invariance.test.ts` | Scaling inputs across a range of sizes preserves operation areas after dividing by the scale squared. |
+| `corpus/malformed-geometry.test.ts` | Collapsed geometry is distinguished from genuine tiny curves; checks of output paths detect degenerate segments and open loops. |
 
 Inputs copied from reported issues are kept under
-[`src/__fixtures__/reported-issues/`](src/__fixtures__/reported-issues/).
-Reduced geometry cases are under `src/__fixtures__/regressions/`. These inputs
+[`tests/regressions/fixtures/reported-issues/`](tests/regressions/fixtures/reported-issues/).
+Reduced geometry cases are under `tests/regressions/fixtures/`. These inputs
 are hand-maintained, and their tests use ordinary passing assertions. Artwork
 reductions, their source pairs and the mapping from each fixed failure mode to
 its Jest reproduction are documented in
-[`src/__fixtures__/regressions/artworks/README.md`](src/__fixtures__/regressions/artworks/README.md).
+[`tests/regressions/fixtures/artworks/README.md`](tests/regressions/fixtures/artworks/README.md).
 
 ## Comparing results with saved SVGs
 
@@ -104,29 +114,29 @@ Each test case has a directory, called a fixture, containing `original.svg`
 and one expected SVG per operation: for example, `union.svg` for union.
 The expected SVGs are committed to Git.
 
-The collections are under `src/__fixtures__/`:
+The collections are under `tests/visual/fixtures/`:
 
 | Collection | Paths read from `original.svg` | Operations checked |
 | --- | --- | --- |
-| `visual-tests/` | Two paths with IDs `a` and `b` | union, difference, intersection, exclusion, division, fracture |
-| `visual-tests-variadic/` | All path elements, passed to the library together | union, intersection, exclusion, fracture |
+| `binary/` | Two paths with IDs `a` and `b` | union, difference, intersection, exclusion, division, fracture |
+| `variadic/` | All path elements, passed to the library together | union, intersection, exclusion, fracture |
 
 The second collection checks operations on more than two inputs. Each path's
 CSS `fill-rule` determines how overlapping subpaths are filled: nonzero or
 evenodd. The default is nonzero.
 
-Both collections run through `src/__tests__/visual-tests.ts`:
+Both collections run through `tests/visual/visual.test.ts`:
 
 ```shell
-npm test -- src/__tests__/visual-tests.ts
-npm test -- src/__tests__/visual-tests.ts -t "variadic" # only the multi-input cases
+npm test -- tests/visual/visual.test.ts
+npm test -- tests/visual/visual.test.ts -t "variadic" # only the multi-input cases
 ```
 
 The test uses resvg, an SVG-to-image renderer, to turn the computed and expected
 results into pixels. Division and fracture paint all region fills before all
 strokes in both images, so path ordering cannot hide a shared boundary. At each
 pixel, the red, green, blue and alpha channel values
-must agree within `TOLERANCE`, defined in `visual-tests.ts`. The number of
+must agree within `TOLERANCE`, defined in `visual.test.ts`. The number of
 returned paths must also match the expected SVG. Computed SVGs and PNG renders
 are written to the case's `test-results/` directory for inspection.
 
@@ -138,7 +148,7 @@ in the fuzzing section.
 
 Create a case directory with `original.svg` and its expected operation SVGs.
 Inkscape can generate missing expected SVGs. From either
-`src/__fixtures__/visual-tests/` or `src/__fixtures__/visual-tests-variadic/`, run:
+`tests/visual/fixtures/binary/` or `tests/visual/fixtures/variadic/`, run:
 
 ```shell
 bash generate-ground-truth.sh
@@ -185,7 +195,7 @@ execution time are failures too.
 
 These checks detect malformed output, but cannot detect a valid path outlining
 the wrong region. They are implemented in `support/structural-oracle.ts` and
-used by `corpus-structural.test.ts`, both under `src/__tests__/`.
+used by `corpus-structural.test.ts`, both under `tests/corpus/`.
 
 ### Algebraic checks: do the output areas agree?
 
@@ -205,7 +215,7 @@ areas not to exceed the union's area.
 Area is calculated by separate test code using Green's theorem, which integrates
 along each segment. It does not ask the boolean implementation to measure its
 own output. The relative tolerance is defined by `AREA_TOL_REL` in
-`src/__tests__/support/algebraic-oracle.ts`. `corpus-algebraic.test.ts` checks this
+`tests/corpus/support/algebraic-oracle.ts`. `corpus-algebraic.test.ts` checks this
 area calculation against shapes with known areas and a deliberately wrong area
 before using it to judge results.
 
@@ -228,7 +238,7 @@ regions must cover A or the union, respectively, without overlapping each other.
 Images initially use the fixture's render dimensions. Pixels within a narrow
 band around the input boundaries are excluded because edge antialiasing can
 differ between equivalent paths. Outside that band, coverage must agree within
-the alpha tolerance defined in `src/__tests__/support/raster-oracle.ts`.
+the alpha tolerance defined in `tests/corpus/support/raster-oracle.ts`.
 
 If an expected nonempty region lies entirely inside the band, the check retries
 at a higher resolution. The band width and alpha tolerance stay unchanged.
@@ -263,7 +273,7 @@ can pass.
 
 ### Test code, separate processes and time limits
 
-The code for these check types lives in `src/__tests__/support/`. Each helper
+The code for these check types lives in `tests/corpus/support/`. Each helper
 runs a case and reports success or a failure description; the repository calls
 these helpers *evaluators*. Their files use the name `*-oracle.ts`, where an
 *oracle* is the rule used to judge a result.
@@ -272,9 +282,9 @@ The corpus tests send work to a separate Node process, called a worker. This
 lets the test runner kill a worker stuck in a synchronous geometry loop without
 hanging the entire run. Each worker handles one job at a time. A process deadline
 kills and replaces a stuck worker; its default is defined in
-`scripts/corpus/process.cjs`. Structural, algebraic and raster checks also report
+`tests/corpus/tools/process.cjs`. Structural, algebraic and raster checks also report
 a failure if boolean computation finishes but exceeds the time budget defined
-in their respective test helpers. Cleanup equivalence has only the process
+in `tests/corpus/support/corpus.ts`. Cleanup equivalence has only the process
 deadline.
 
 Ordinary unit and visual tests run inside Jest instead. Jest's timeout cannot
@@ -294,7 +304,7 @@ does not overwrite the release files in `dist/`.
 
 ### Running checks on generated inputs
 
-The generator writes cases under `src/__fixtures__/generated/`. Cases are
+The generator writes cases under `tests/corpus/fixtures/generated/`. Cases are
 grouped by the geometry they exercise: overlap, touching, nesting, coincident
 boundaries, disjoint paths, fill rules, degenerate geometry, arcs, stress cases,
 and sensitivity to position, scale or rotation. The malformed group includes
@@ -307,11 +317,11 @@ operation or area relationship being checked. This lets Jest select a category,
 case or individual check by name:
 
 ```shell
-npm test -- src/__tests__/corpus-structural.test.ts
-npm test -- src/__tests__/corpus-algebraic.test.ts
-npm test -- src/__tests__/corpus-raster.test.ts
-npm test -- src/__tests__/malformed-geometry.test.ts
-npm test -- src/__tests__/corpus-structural.test.ts -t "touching/"
+npm test -- tests/corpus/corpus-structural.test.ts
+npm test -- tests/corpus/corpus-algebraic.test.ts
+npm test -- tests/corpus/corpus-raster.test.ts
+npm test -- tests/corpus/malformed-geometry.test.ts
+npm test -- tests/corpus/corpus-structural.test.ts -t "touching/"
 ```
 
 Some cases deliberately contain open path fragments. They are marked
@@ -326,14 +336,14 @@ npm run gen-corpus
 npm run gen-corpus -- --out /tmp/path-bool-regenerated
 ```
 
-Change `scripts/generate-corpus.mjs` or `scripts/corpus/malformed.mjs` to add or
+Change `tests/corpus/tools/generate-corpus.mjs` or `tests/corpus/tools/malformed.mjs` to add or
 modify cases. Never hand-edit their generated output. Case directories and
 `manifest.json`, the generated list of cases and their properties, are ignored
 by Git and replaced on regeneration. The README and known-failure lists are
 preserved. Do not copy library results into this corpus as expected output.
-See [categories and fixture format](src/__fixtures__/generated/README.md).
+See [categories and fixture format](tests/corpus/fixtures/generated/README.md).
 
-By default, Jest reads these cases from `src/__fixtures__/generated/`.
+By default, Jest reads these cases from `tests/corpus/fixtures/generated/`.
 `PATH_BOOL_CORPUS_ROOT` changes that lookup location, including the known-failure
 lists. It does not change the generator's output directory; use `--out` for that.
 
@@ -344,7 +354,7 @@ throws or exceeds a limit, together with a reason. The test still runs. If it
 fails as expected, it does not make the suite fail. An unlisted failure or a
 listed case that now passes does fail the suite. Remove entries with their fixes.
 
-The files are in `src/__fixtures__/generated/`:
+The files are in `tests/corpus/fixtures/generated/`:
 
 | Check type | Known-failure file |
 | --- | --- |
@@ -360,7 +370,7 @@ operation on that pair. Entries require a reason, not saved output.
 ### Preparing artwork inputs
 
 Artwork tests use paths already present in CC0/public-domain Wikimedia Commons
-SVGs. `src/__fixtures__/artworks/manifest.json` is the saved source list: URLs,
+SVGs. `tests/corpus/fixtures/artworks/manifest.json` is the saved source list: URLs,
 content hashes and instructions for selecting and extracting each path pair.
 Downloaded SVGs, extracted fixtures and test reports are stored under
 `.cache/path-bool/artworks/`.
@@ -427,12 +437,12 @@ manifest. As with generated cases, both unexpected failures and unexpected
 passes fail the run and produce a nonzero exit status. Entries use the case ID,
 then `<build>/<check-type>/<operation-or-identity>`, for example
 `development/structural/union`. There is no command to automatically accept all
-failures. See [collection and replay details](src/__fixtures__/artworks/README.md).
+failures. See [collection and replay details](tests/corpus/fixtures/artworks/README.md).
 
 ## Testing the programs that prepare and run corpus tests
 
 The generator, artwork collector and worker-management code have their own
-tests under `scripts/corpus/*.test.mjs`. These check the testing tools rather
+tests under `tests/corpus/tools/*.test.mjs`. These check the testing tools rather
 than boolean-operation results. They use Node's built-in test runner:
 
 ```shell
@@ -598,7 +608,7 @@ The command requires Linux with a systemd user manager and memory accounting.
 It runs the test process and its descendants in a separate service with a total
 memory limit and no swap. This covers native renderer allocations as well as
 JavaScript heaps. It checks available memory before starting; current limits
-are in `scripts/run-contained.mjs`. Failure to establish containment stops the
+are in `tests/corpus/tools/run-contained.mjs`. Failure to establish containment stops the
 command. An allocation failure is a finding, not a successful or excluded case.
 
 ```shell
@@ -616,7 +626,7 @@ selected inputs, built workers, runner, worker-management code or shared geometr
 helper change.
 Rebuild after source changes and use a new output file to validate the fix.
 Existing output files are never overwritten by a fresh run. The default output
-path is in `scripts/run-correctness.mjs`.
+path is in `tests/corpus/tools/run-correctness.mjs`.
 
 Each run computes a fingerprint: a hash of the selected input bytes, worker
 builds, helper, runner and worker-management code. It copies the workers and shared
@@ -642,10 +652,10 @@ These measures release completed work without truncating geometry or rendering.
 Ordinary timed checks keep construction inside each measured job.
 
 The artwork report command also accepts `--timeout 0` to disable deadlines and
-duration checks. Run it through `node scripts/run-contained.mjs` when doing so.
+duration checks. Run it through `node tests/corpus/tools/run-contained.mjs` when doing so.
 Normal Jest and artwork runs retain their existing time limits. A timing failure
 there does not establish incorrect geometry; reproduce it in untimed mode.
 
 For Jest reproduction runs, `PATH_BOOL_UNTIMED=1` also disables the isolated
 workers' deadlines and duration checks. This does not set Jest's own test timeout
-or contain memory use; run such checks through `scripts/run-contained.mjs`.
+or contain memory use; run such checks through `tests/corpus/tools/run-contained.mjs`.
