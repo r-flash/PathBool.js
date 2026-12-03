@@ -1041,22 +1041,65 @@ function bezierCurvature(edge: MinorGraphEdge) {
 
 // Starting the cyclic order in an empty sector keeps nearly equal tangents
 // together even when atan2 places them on opposite sides of its branch cut.
-function sortOutgoingEdgesByAngle({ vertices }: MinorGraph) {
-    // TODO: this will hardly be a bottleneck, but profile whether memoization
-    //  actually helps and maybe use a simpler function that's monotonic
-    //  in angle.
+function angularCut(angles: number[]): number {
+    angles.sort((a, b) => a - b);
+    let largestGap = -1,
+        cut = 0;
+    for (let i = 0; i < angles.length; i++) {
+        const next = i + 1 < angles.length ? angles[i + 1] : angles[0] + TAU;
+        if (next - angles[i] > largestGap) {
+            largestGap = next - angles[i];
+            cut = (angles[i] + next) / 2;
+        }
+    }
+    return cut;
+}
 
+type Departure = {
+    edge: MinorGraphEdge;
+    angle: number;
+    turn: number;
+    curvature: ReturnType<typeof bezierCurvature>;
+};
+
+function compareDepartures(a: Departure, b: Departure): number {
+    const tolerance = Math.max(
+        ANGLE_MIN_DIFF,
+        Math.abs(a.turn),
+        Math.abs(b.turn),
+    );
+    const diff = a.angle - b.angle;
+    // Straight departures have no curvature to break a tolerance
+    // tie. Compare their actual orientation, including directions
+    // whose atan2 values round to the same number.
+    const sa = a.edge.segments[0],
+        sb = b.edge.segments[0];
+    if (sa[0] === "L" && sb[0] === "L" && Math.abs(diff) < Math.PI) {
+        const turn = orientation(sa[1], sa[2], sb[2]);
+        if (turn) return -turn;
+        return diff;
+    }
+    if (Math.abs(diff) > tolerance) return diff;
+    const exact = compareBezierDeparture(a.edge, b.edge);
+    if (exact) return exact;
+    const ca = a.curvature,
+        cb = b.curvature;
+    if (ca && cb) {
+        const curvature = ca.curvature - cb.curvature;
+        if (Math.abs(curvature) > ca.curvatureError + cb.curvatureError)
+            return curvature;
+        const derivative = ca.derivative - cb.derivative;
+        if (Math.abs(derivative) > ca.derivativeError + cb.derivativeError)
+            return derivative;
+    }
+    return a.turn - b.turn;
+}
+
+function sortOutgoingEdgesByAngle({ vertices }: MinorGraph) {
     for (const vertex of vertices) {
         if (vertex.outgoingEdges.length > 2) {
-            const angleCache = new WeakMap<MinorGraphEdge, number>();
-            /*
-             The tie-break step has to be one distance shared by every edge at
-             this vertex, otherwise each edge would be sampled somewhere
-             different along its own curve and the comparison would be
-             meaningless. Deriving it from the slowest parametrization keeps
-             the step at EPS.param for that edge — the size the tie-break has
-             always used — and shrinks it proportionally for the rest.
-            */
+            // Compare all tangents at the same distance from the vertex.
+            // The slowest edge sets that distance so the parameter step stays local.
             let minSpeed = Infinity;
             for (const edge of vertex.outgoingEdges) {
                 const speed = getIncidenceSpeed(edge);
@@ -1066,115 +1109,21 @@ function sortOutgoingEdgesByAngle({ vertices }: MinorGraph) {
                 ? EPS.param * minSpeed
                 : EPS.param;
 
-            /*
-             Two keys per edge: the direction it leaves in, and how far it has
-             turned by the time it has gone `tieBreakDistance` along itself.
-             The turn is the curvature, and it is what orders edges that leave
-             in the same direction.
-
-             The turn is compared on its own rather than as part of the
-             offset angle, because the two share whatever error the direction
-             carries and subtracting cancels it. Where a tangency cannot be
-             located exactly — the contact between a circle and the cubic that
-             approximates it can only be pinned to about 1e-7 along the curve —
-             the directions of the two curves at the vertex differ by around
-             6e-10 while their curvatures differ by only 5e-11. Comparing
-             offset angles lets that 6e-10 decide, and it has no geometric
-             meaning: it orders the pair backwards, and the faces traced from
-             it come out wrong.
-            */
-            const turnCache = new WeakMap<MinorGraphEdge, number>();
-            const curvatureCache = new WeakMap<
-                MinorGraphEdge,
-                ReturnType<typeof bezierCurvature>
-            >();
-            for (const edge of vertex.outgoingEdges) {
-                curvatureCache.set(edge, bezierCurvature(edge));
-                const primary = getIncidenceAngle(edge);
-                angleCache.set(edge, primary);
-                turnCache.set(
-                    edge,
-                    normalizeAngle(
-                        getIncidenceAngle(edge, tieBreakDistance) - primary,
-                    ),
+            const departures = vertex.outgoingEdges.map((edge) => {
+                const angle = getIncidenceAngle(edge);
+                // Subtract the endpoint angle to cancel the angular error shared
+                // by both samples when an intersection is only approximately located.
+                const turn = normalizeAngle(
+                    getIncidenceAngle(edge, tieBreakDistance) - angle,
                 );
-            }
-            // Put the angular branch cut in the largest empty sector. atan2
-            // spells the same leftward tangent as both -pi and +pi; leaving
-            // that seam through a tangent group reverses the cyclic order.
-            const angles = vertex.outgoingEdges
-                .map((edge) => angleCache.get(edge)!)
-                .sort((a, b) => a - b);
-            let largestGap = -1,
-                cut = 0;
-            for (let i = 0; i < angles.length; i++) {
-                const next =
-                    i + 1 < angles.length
-                        ? angles[i + 1]
-                        : angles[0] + TAU;
-                if (next - angles[i] > largestGap) {
-                    largestGap = next - angles[i];
-                    cut = (angles[i] + next) / 2;
-                }
-            }
-            for (const edge of vertex.outgoingEdges) {
-                angleCache.set(
-                    edge,
-                    (((angleCache.get(edge)! - cut) % TAU) + TAU) %
-                        TAU,
-                );
-            }
-            vertex.outgoingEdges.sort((a, b) => {
-                const turnA = turnCache.get(a)!;
-                const turnB = turnCache.get(b)!;
-                /*
-                 Directions count as the same when they differ by less than
-                 either edge turns over that step: below that the measurement
-                 cannot tell a genuine corner from the error in placing the
-                 vertex, and curvature is the better discriminator. Pairs of
-                 straight departures use the exact orientation test below.
-                */
-                const tolerance = Math.max(
-                    ANGLE_MIN_DIFF,
-                    Math.abs(turnA),
-                    Math.abs(turnB),
-                );
-                const diff = angleCache.get(a)! - angleCache.get(b)!;
-                // Straight departures have no curvature to break a tolerance
-                // tie. Compare their actual orientation, including directions
-                // whose atan2 values round to the same number.
-                const sa = a.segments[0],
-                    sb = b.segments[0];
-                if (
-                    sa[0] === "L" &&
-                    sb[0] === "L" &&
-                    Math.abs(diff) < Math.PI
-                ) {
-                    const turn = orientation(sa[1], sa[2], sb[2]);
-                    if (turn) return -turn;
-                    return diff;
-                }
-                if (Math.abs(diff) > tolerance) return diff;
-                const exact = compareBezierDeparture(a, b);
-                if (exact) return exact;
-                const ca = curvatureCache.get(a),
-                    cb = curvatureCache.get(b);
-                if (ca && cb) {
-                    const curvature = ca.curvature - cb.curvature;
-                    if (
-                        Math.abs(curvature) >
-                        ca.curvatureError + cb.curvatureError
-                    )
-                        return curvature;
-                    const derivative = ca.derivative - cb.derivative;
-                    if (
-                        Math.abs(derivative) >
-                        ca.derivativeError + cb.derivativeError
-                    )
-                        return derivative;
-                }
-                return turnA - turnB;
+                return { edge, angle, turn, curvature: bezierCurvature(edge) };
             });
+            const cut = angularCut(departures.map((d) => d.angle));
+            for (const d of departures)
+                d.angle = (((d.angle - cut) % TAU) + TAU) % TAU;
+            vertex.outgoingEdges = departures
+                .sort(compareDepartures)
+                .map((d) => d.edge);
         }
         for (let i = 0; i < vertex.outgoingEdges.length; i++) {
             vertex.outgoingEdges[i].indexInVertex = i;
@@ -1501,7 +1450,8 @@ function findContainingFace(
     testedPoint: Vector,
     eps: Epsilons,
 ): DualGraphVertex | null {
-    // TODO: Intersection counting will fail if a curve touches the horizontal line but doesn't go through.
+    // A tangency contributes no parity change. A chord approximation near
+    // a horizontal tangent can misclassify that contact as a crossing.
     for (const face of component.vertices) {
         if (face === component.outerFace) continue;
         if (
@@ -1516,9 +1466,6 @@ function findContainingFace(
 
         let count = 0;
         for (const { seg, boundingBox } of getFaceIntersectionSegments(face)) {
-            if (!boundingBoxIntersectsHorizontalRay(boundingBox, testedPoint)) {
-                continue;
-            }
             count += pathSegmentHorizontalRayIntersectionCount(
                 seg,
                 testedPoint,
@@ -1537,8 +1484,7 @@ function computeNestingTree(
     eps: Epsilons,
 ): NestingTree[] {
     type ComponentInfo = {
-        index: number;
-        component: DualGraphComponent;
+        tree: NestingTree;
         boundaryPoint: Vector;
         boundingBox: AABB;
         area: number;
@@ -1550,13 +1496,12 @@ function computeNestingTree(
 
     let totalBoundingBox: AABB | null = null;
 
-    const info: ComponentInfo[] = components.map((component, index) => {
+    const info: ComponentInfo[] = components.map((component) => {
         const boundaryPoint = getComponentBoundaryPoint(component);
         const boundingBox = getComponentBoundingBox(component);
         totalBoundingBox = mergeBoundingBoxes(totalBoundingBox, boundingBox);
         return {
-            index,
-            component,
+            tree: { component, outgoingEdges: new Map() },
             boundaryPoint,
             boundingBox,
             area: boundingBoxArea(boundingBox),
@@ -1565,17 +1510,12 @@ function computeNestingTree(
 
     assertDefined(totalBoundingBox, "No total component bounding box found.");
 
-    const treeByComponent = new WeakMap<DualGraphComponent, NestingTree>();
-    for (const component of components) {
-        treeByComponent.set(component, { component, outgoingEdges: new Map() });
-    }
-
-    const componentTree = new QuadTree<number>(
+    const componentTree = new QuadTree<ComponentInfo>(
         totalBoundingBox,
         POINT_TREE_DEPTH,
     );
     for (const entry of info) {
-        componentTree.insert(entry.boundingBox, entry.index);
+        componentTree.insert(entry.boundingBox, entry);
     }
 
     const roots: NestingTree[] = [];
@@ -1583,20 +1523,16 @@ function computeNestingTree(
     for (const entry of info) {
         const point = entry.boundaryPoint;
         const queryBox = boundingBoxAroundPoint(point, eps.point);
-        const candidateIds = componentTree.find(queryBox);
-        let bestParent: ComponentInfo | null = null;
-        let bestFace: DualGraphVertex | null = null;
+        let best: { parent: ComponentInfo; face: DualGraphVertex } | undefined;
 
-        for (const candidateId of candidateIds) {
-            if (candidateId === entry.index) continue;
-            const candidate = info[candidateId];
+        for (const candidate of componentTree.find(queryBox)) {
+            if (candidate === entry) continue;
             if (!boundingBoxContainsPoint(candidate.boundingBox, point, eps)) {
                 continue;
             }
 
-            // One interior sample can lie inside a smaller component (for
-            // example inside a hole). A parent must enclose the child's whole
-            // bounds, not merely that sample, or nesting can become cyclic.
+            // Require the parent’s bounds to enclose the entire child before
+            // using a boundary vertex to identify the containing face.
             const a = candidate.boundingBox,
                 b = entry.boundingBox;
             if (
@@ -1606,28 +1542,25 @@ function computeNestingTree(
                 a.bottom < b.bottom - eps.point
             )
                 continue;
-            const face = findContainingFace(candidate.component, point, eps);
+            const face = findContainingFace(
+                candidate.tree.component,
+                point,
+                eps,
+            );
             if (!face) continue;
 
-            if (!bestParent || candidate.area < bestParent.area) {
-                bestParent = candidate;
-                bestFace = face;
-            }
+            if (!best || candidate.area < best.parent.area)
+                best = { parent: candidate, face };
         }
 
-        const tree = treeByComponent.get(entry.component)!;
-
-        if (!bestParent || !bestFace) {
-            roots.push(tree);
+        if (!best) {
+            roots.push(entry.tree);
             continue;
         }
-
-        const parentTree = treeByComponent.get(bestParent.component)!;
-        if (parentTree.outgoingEdges.has(bestFace)) {
-            parentTree.outgoingEdges.get(bestFace)!.push(tree);
-        } else {
-            parentTree.outgoingEdges.set(bestFace, [tree]);
-        }
+        const children = best.parent.tree.outgoingEdges;
+        const siblings = children.get(best.face);
+        if (siblings) siblings.push(entry.tree);
+        else children.set(best.face, [entry.tree]);
     }
 
     return roots;
@@ -1758,6 +1691,19 @@ function* walkFaces(faces: Set<DualGraphVertex>) {
     }
 }
 
+function appendBoundary(path: Path, face: DualGraphVertex) {
+    for (const edge of face.incidentEdges)
+        for (const seg of edge.segments)
+            path.push(edge.directionFlag ? reversePathSegment(seg) : seg);
+}
+
+/*
+ Enumerates the selected inner faces (the atomic regions of the arrangement) in a
+ stable order, returning each face's dual-graph vertex alongside its rendered
+ `Path` (with holes poked from nested child components). `dumpFaces` and the
+ Shape Builder API (`getFaces`/`buildShape`) share this enumeration so a region's
+ index reliably maps back to its face vertex.
+*/
 function enumerateFaces(
     nestingTrees: NestingTree[],
     predicate: (face: DualGraphVertex) => boolean,
@@ -1773,32 +1719,11 @@ function enumerateFaces(
 
             const path: Path = [];
 
-            for (const edge of face.incidentEdges) {
-                if (edge.directionFlag) {
-                    for (const segment of edge.segments)
-                        path.push(reversePathSegment(segment));
-                } else {
-                    for (const segment of edge.segments) path.push(segment);
-                }
-            }
-
-            // poke holes in the face
-            if (tree.outgoingEdges.has(face)) {
-                for (const subtree of tree.outgoingEdges.get(face)!) {
-                    const { outerFace } = subtree.component;
-
-                    assertDefined(outerFace, "Component has no outer face.");
-
-                    for (const edge of outerFace.incidentEdges) {
-                        if (edge.directionFlag) {
-                            for (const segment of edge.segments)
-                                path.push(reversePathSegment(segment));
-                        } else {
-                            for (const segment of edge.segments)
-                                path.push(segment);
-                        }
-                    }
-                }
+            appendBoundary(path, face);
+            for (const subtree of tree.outgoingEdges.get(face) ?? []) {
+                const { outerFace } = subtree.component;
+                assertDefined(outerFace, "Component has no outer face.");
+                appendBoundary(path, outerFace);
             }
 
             faces.push(face);
