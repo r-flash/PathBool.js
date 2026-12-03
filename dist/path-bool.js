@@ -230,7 +230,7 @@ class QuadTree {
  * SPDX-License-Identifier: MIT
  */
 const DEV_ASSERTS_ENV = typeof process !== "undefined" && process.env.PATH_BOOL_DEV_ASSERTS;
-const DEV_ASSERTS = DEV_ASSERTS_ENV === "1"
+DEV_ASSERTS_ENV === "1"
     ? true
     : DEV_ASSERTS_ENV === "0"
         ? false
@@ -238,57 +238,23 @@ const DEV_ASSERTS = DEV_ASSERTS_ENV === "1"
             process.env.NODE_ENV !== "production";
 // Numerical precision
 const NEARLY_LINEAR_EPS = 1e-10;
-/*
- Below this, two incidence angles at a vertex count as equal and the edges are
- ordered by their angle a little way along the curve instead.
-
- It has to stay well clear of floating-point noise. Angles come out of `atan2`
- on computed tangents and are bounded by pi, so one ulp is already 2.2e-16:
- at 1e-16 the tie never fired for two curves that genuinely meet at the same
- angle, and the sort ordered them on rounding error. That is what made two
- tangent circles trace a face that doubled back on itself, leaving it with zero
- winding everywhere and no ear to find.
-
- The signal it falls through to is far larger than this bound — offsetting by
- EPS.param along a quarter-circle arc turns the tangent by about 1.6e-8 — so
- there is room for several orders of magnitude of margin on both sides.
-*/
+// Computed tangent angles can differ by roundoff at a genuine tangency.
+// ANGLE_MIN_DIFF sets the minimum angular tolerance for comparing how
+// curves depart from a shared vertex.
 const ANGLE_MIN_DIFF = 1e-12;
 const EPS = {
-    point: 1e-6,
-    linear: 1e-4,
-    param: 1e-8,
-    collinear: 0,
+    point: 1e-6, // distance tolerance in SVG units for point coincidence and endpoint merging
+    linear: 1e-4, // curve-piece size in SVG units below which subdivision may stop when resolving intersections
+    param: 1e-8, // dimensionless tolerance in the segment parameter t in [0, 1]
+    collinear: 0, // cross-product threshold for parallel line directions
 };
-/*
- `point` and `linear` are lengths, so they only mean anything relative to the
- size of the geometry. The values above are not scale-free constants; they are
- the right values for a scene about fifty units across, which is what the hand
- fixtures happen to be. Shrink the same drawing and they stop working: at a
- scene 2.2e-3 across, subdivision stopped while a chord still spanned a large
- fraction of its arc, so intersection points landed about 1e-6 out — further
- apart than `point`, so the vertices that should have merged did not, and the
- output was left open by most of the width of the scene.
-
- The two have to move together. Scaling one and not the other pulled two
- overlapping circles into a single circle: `point` decides which endpoints are
- the same vertex, `linear` decides how finely a curve is chopped before those
- endpoints are computed, and the second has to stay well clear of the first.
-*/
+// EPS.point and EPS.linear are calibrated for drawings about this wide.
+// Reduce both lengths together on smaller drawings so subdivision can
+// resolve the endpoints that the graph treats as distinct.
 const REFERENCE_EXTENT = 50;
-/*
- Derived from the extent of the geometry, not from how far it sits from the
- origin. The arrangement constructor separately translates distant geometry
- toward the origin to preserve arithmetic precision; increasing tolerances
- would merge details instead of restoring that precision.
-
- Only ever downwards. How fine the detail in a drawing is does not follow how
- big the drawing is: a 900-unit logo is drawn with much the same absolute
- precision as a 48-unit icon, so the values above are about right for both,
- and scaling them up by eighteen swallowed the detail in the 900-unit one
- whole. Scaling down has no such hazard — a tighter tolerance merges less —
- and it is the only direction the failure was ever in.
-*/
+// Use the drawing’s width or height to scale length tolerances. Large
+// drawings can still contain fine detail, so cap the scale at one.
+// PathBoolean handles large coordinate offsets by translating the inputs.
 function epsilonsForExtent(extent) {
     const scale = Number.isFinite(extent) && extent > 0
         ? Math.min(1, extent / REFERENCE_EXTENT)
@@ -700,31 +666,27 @@ function lerp(a, b, t) {
 function deg2rad(deg) {
     return (deg / 180) * Math.PI;
 }
-/*
- Signed angle from `u` to `v`, in (-pi, pi].
-
- By atan2 of the cross and dot products rather than acos of the normalized
- dot, which matters more than it looks. acos is ill-conditioned at both ends
- of its range: for a small angle theta its absolute error is about eps/theta,
- so the *relative* error is about eps/theta^2. Arc subdivision re-derives a
- sub-arc's centre parametrization from its endpoints at every level, so that
- error compounds — halving a quarter circle, the recovered deltaTheta was off
- by 1.4e-8 relative at depth 15 and 1.9e-2 at depth 25, and by depth 29 the
- recovery failed outright.
-
- That is not only an accuracy problem. Bounding boxes that stop shrinking stop
- the intersection finder pruning, so it would grind through thousands of pairs
- per level; fixing this cut the test suite from 205s to 87s.
-
- atan2 also removes a cliff. The old sign came from Math.sign of the cross
- product, which for nearly parallel vectors could round to zero or to the
- wrong sign; a flipped sign then met `if (fS && deltaTheta < 0) deltaTheta +=
- TAU` in arcSegmentToCenter and turned a hair-thin arc into a nearly complete
- one. atan2 carries the sign itself, and returns pi for antiparallel vectors
- without needing the special case that used to be here.
-*/
+// The cross and dot products give the sine and cosine of the turn up to
+// a common scale. atan2 preserves its sign and resolves small angles
+// between nearly parallel vectors during repeated arc subdivision.
 function vectorAngle(u, v) {
     return Math.atan2(u[0] * v[1] - u[1] * v[0], dot(u, v));
+}
+function quadraticRoots(a, b, c) {
+    if (a === 0)
+        return b === 0 ? [] : [-c / b];
+    const d = b * b - 4 * a * c;
+    if (d < 0)
+        return [];
+    const q = -(b + (b < 0 ? -1 : 1) * Math.sqrt(d)) / 2;
+    return q === 0 ? [-b / (2 * a)] : [q / a, c / q];
+}
+/** Interior stationary parameters of a scalar quadratic or cubic Bezier, in order. */
+function bezierExtrema([a, b, c, d]) {
+    const roots = d === undefined
+        ? quadraticRoots(0, a - 2 * b + c, b - a)
+        : quadraticRoots(-a + 3 * b - 3 * c + d, 2 * (a - 2 * b + c), b - a);
+    return roots.filter((t) => t > 0 && t < 1).sort((a, b) => a - b);
 }
 
 /*
@@ -792,24 +754,15 @@ function pointLineDistance(p, a, b, eps) {
     const cross = Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx);
     return cross / Math.sqrt(lenSq);
 }
+// Collinearity does not imply linear parameterization or monotone traversal.
+// Sampling, derivatives, bounds and subdivision must retain Bezier controls.
 function isNearlyLinearSegment(seg, eps = NEARLY_LINEAR_EPS) {
     const a = seg[1];
     const b = getEndPoint(seg);
     const dx = b[0] - a[0];
     const dy = b[1] - a[1];
-    /*
-     Coincident endpoints do not make a curve degenerate. A cubic that closes
-     on itself is a loop -- exactly what splitting at a self-intersection
-     produces -- and it can enclose as much area as it likes. Treating one as
-     linear collapsed it to a point everywhere: its bounding box, every sample
-     of it, its tangent, and its halves when split.
-
-     For a line and for an arc it really is degenerate, though; SVG omits an
-     arc whose endpoints coincide. The Q and C cases below need no separate
-     test, because pointLineDistance measures from the start point when the
-     chord has no length, so a curve whose control points sit on top of its
-     endpoints is still reported as linear.
-    */
+    // A closed cubic can enclose area. When its chord has negligible length,
+    // pointLineDistance measures each control’s distance from the start.
     const chordIsDegenerate = dx * dx + dy * dy <= eps * eps;
     switch (seg[0]) {
         case "L":
@@ -931,6 +884,23 @@ function normalizeArcSegment(seg) {
     }
     return ["A", seg[1], rx, ry, phi, seg[5], seg[6], seg[7]];
 }
+function translateSegment(seg, dx, dy) {
+    return seg.map((value) => Array.isArray(value) ? [value[0] + dx, value[1] + dy] : value);
+}
+// SVG omits an arc with equal endpoints. A closed Bezier can still enclose area.
+function isPointSegment(seg) {
+    const start = seg[1];
+    if (!vectorsEqual(start, getEndPoint(seg)))
+        return false;
+    switch (seg[0]) {
+        case "C":
+            return vectorsEqual(start, seg[2]) && vectorsEqual(start, seg[3]);
+        case "Q":
+            return vectorsEqual(start, seg[2]);
+        default:
+            return true;
+    }
+}
 function getStartPoint(seg) {
     return seg[1];
 }
@@ -996,17 +966,9 @@ const arcSegmentToCenter = (() => {
         // https://svgwg.org/svg2-draft/implnote.html#ArcCorrectionOutOfRangeRadii
         rx = Math.abs(rx);
         ry = Math.abs(ry);
-        /*
-         No epsilon is added to lambda, deliberately. The rounding it might
-         seem to call for is lambda landing a hair below 1 when the radii
-         exactly span the chord, and the `Math.max(0, ...)` on the ratio below
-         already absorbs that. Slack here instead inflates the radii of every
-         arc that genuinely needs the F.6.6 correction, and the centre solve
-         takes a square root of it, so it comes back out magnified: 1e-12 of
-         slack displaces the centre by 5e-7, far enough that a corrected arc no
-         longer lies on the circle it was corrected onto and no longer counts
-         as coincident with it.
-        */
+        // Apply SVG radius correction only when the chord is too long. Padding
+        // lambda would inflate the corrected ellipse and displace its center.
+        // The center calculation clamps a negative radicand caused by roundoff.
         const lambda = x1Prime2 / rx2 + y1Prime2 / ry2;
         if (lambda > 1) {
             const lambdaSqrt = Math.sqrt(lambda);
@@ -1085,7 +1047,17 @@ const samplePathSegmentAtInto = (() => {
     const p123 = createVector();
     const p = createVector();
     return function samplePathSegmentAtInto(seg, t, out) {
-        if (isNearlyLinearSegment(seg, 0)) {
+        // SVG endpoints are exact constraints. Reconstructing an arc endpoint
+        // through trigonometry gives a nonzero residual at a known contact,
+        // allowing a rounded interior sample to displace that exact root.
+        // Interpolation at t=1 can also lose low bits through cancellation.
+        if (t === 0 || t === 1) {
+            const endpoint = t === 0 ? seg[1] : getEndPoint(seg);
+            out[0] = endpoint[0];
+            out[1] = endpoint[1];
+            return out;
+        }
+        if (seg[0] === "A" && isNearlyLinearSegment(seg, 0)) {
             lerp$1(p, seg[1], getEndPoint(seg), t);
             out[0] = p[0];
             out[1] = p[1];
@@ -1118,7 +1090,7 @@ const samplePathSegmentAtInto = (() => {
                 const { deltaTheta, phi, theta1, rx, ry, center } = centerParametrization;
                 const theta = theta1 + t * deltaTheta;
                 set(p, rx * Math.cos(theta), ry * Math.sin(theta));
-                // Degrees to radians, as in arcSegmentFromCenter above.
+                // SVG stores the ellipse rotation in degrees.
                 rotate(p, p, [0, 0], deg2rad(phi));
                 add(p, p, center);
                 break;
@@ -1139,7 +1111,8 @@ const samplePathSegmentAt = (() => {
 const pathSegmentTangentAtInto = (() => {
     const tmp = createVector();
     return function pathSegmentTangentAtInto(seg, t, out) {
-        if (isNearlyLinearSegment(seg, 0)) {
+        if (seg[0] === "L" ||
+            (seg[0] === "A" && isNearlyLinearSegment(seg, 0))) {
             const start = seg[1];
             const end = getEndPoint(seg);
             out[0] = end[0] - start[0];
@@ -1259,19 +1232,9 @@ function cubicBoundingInterval(p0, p1, p2, p3) {
     const a = 3 * (-p0 + 3 * p1 - 3 * p2 + p3);
     const b = 6 * (p0 - 2 * p1 + p2);
     const c = 3 * (p1 - p0);
-    /*
-     `a` vanishes whenever 3*(p1 - p2) === p0 - p3, which every cubic that is
-     symmetric in this coordinate satisfies — p1 === p2 with p0 === p3. That is
-     an ordinary shape, not a corner case: any symmetric arch or loop.
-
-     Rounding leaves `a` at about 1e-16 rather than exactly zero, so the old
-     `a === 0` test never fired and the quadratic formula went ahead and
-     divided by the noise. For the control values -0.6, 1.4, 1.4, -0.6 it
-     returned t = 0.889 where the extreme is at 0.5, and the interval came back
-     as -0.6 .. -0.0074 for a curve reaching 0.9. Comparing `a` against the
-     other coefficients instead of against zero is what makes the test mean
-     anything; below that the derivative is linear and has one root.
-    */
+    // A symmetric arch has a linear derivative in its symmetric coordinate.
+    // Roundoff can leave a tiny quadratic coefficient. Solving the linear
+    // equation at that scale preserves the extremum at the arch’s midpoint.
     if (Math.abs(a) <= 1e-12 * Math.max(Math.abs(b), Math.abs(c))) {
         if (b !== 0)
             consider(-c / b);
@@ -1311,23 +1274,15 @@ function quadraticBoundingInterval(p0, p1, p2) {
     }
     return [min, max];
 }
-/*
- Whether an arc sweeping from `theta1` to `theta2` passes through `target`,
- which is an angle in the same measure, up to whole turns.
-
- A sweep is at most one full turn, so at most one representative of `target`
- can fall inside it: lift `target` to the first one at or above the low end
- and ask whether it is still below the high end. That replaces testing a
- couple of hand-picked representatives, which could not cover every way a
- sweep straddles the branch cut.
-*/
+// A sweep spans at most one revolution. Shift the target by whole turns
+// to the first equivalent angle at or beyond the start of the sorted interval.
 function sweepContainsAngle(target, theta1, theta2) {
     const lo = Math.min(theta1, theta2);
     const hi = Math.max(theta1, theta2);
     return target + TAU * Math.ceil((lo - target) / TAU) <= hi;
 }
 function pathSegmentBoundingBox(seg) {
-    if (isNearlyLinearSegment(seg, 0)) {
+    if (seg[0] === "A" && isNearlyLinearSegment(seg, 0)) {
         const start = seg[1];
         const end = getEndPoint(seg);
         return {
@@ -1364,22 +1319,9 @@ function pathSegmentBoundingBox(seg) {
             if (phi === 0 || rx === ry) {
                 const theta2 = theta1 + deltaTheta;
                 let boundingBox = extendBoundingBox(boundingBoxAroundPoint(seg[1], 0), seg[7]);
-                /*
-                 The four axis extremes, as angles in the parametrization's
-                 own frame.
-
-                 With rx === ry the parametrization angle is measured in the
-                 ellipse's frame and only then turned by phi, so the extreme
-                 the world sees at angle a is reached at a - phi. Testing the
-                 unturned angles let a small arc claim an extreme it never
-                 goes near: written with phi = 45 a circle's arc came out with
-                 a box 8.8 times its own chord, and 20 times at phi = 135.
-                 Boxes that big are still correct, but they stop the
-                 intersection finder pruning anything.
-
-                 phi is 0 in the other case this branch handles, so the offset
-                 simply vanishes there.
-                */
+                // For a circle, a world-axis extremum at angle a occurs at parameter
+                // angle a − phi. An axis-aligned ellipse has phi = 0. Include only
+                // those extrema reached by the arc’s sweep.
                 const offset = deg2rad(phi);
                 const extremes = [
                     [Math.PI - offset, [center[0] - rx, center[1]]],
@@ -1399,16 +1341,13 @@ function pathSegmentBoundingBox(seg) {
                     Number.EPSILON *
                     Math.max(Math.abs(boundingBox.left), Math.abs(boundingBox.right), Math.abs(boundingBox.top), Math.abs(boundingBox.bottom), rx, ry));
             }
-            // TODO: don't convert to cubics
+            // Approximate the bounds of a rotated, noncircular ellipse with short cubic arcs.
             const cubics = arcSegmentToCubics(seg, Math.PI / 16);
             let boundingBox = null;
             for (const seg of cubics) {
                 boundingBox = mergeBoundingBoxes(boundingBox, pathSegmentBoundingBox(seg));
             }
-            if (!boundingBox) {
-                return boundingBoxAroundPoint(seg[1], 0); //  TODO: what to do here?
-            }
-            return boundingBox;
+            return boundingBox ?? boundingBoxAroundPoint(seg[1], 0);
         }
     }
 }
@@ -1478,7 +1417,7 @@ function splitArcSegmentAt(seg, t) {
     return pieces;
 }
 function splitSegmentAt(seg, t) {
-    if (isNearlyLinearSegment(seg, 0)) {
+    if (seg[0] === "A" && isNearlyLinearSegment(seg, 0)) {
         return splitLinearSegmentAt(["L", seg[1], getEndPoint(seg)], t);
     }
     switch (seg[0]) {
@@ -1608,15 +1547,6 @@ function circularArcIntersection(a, b, eps) {
     return out;
 }
 
-function quadraticRoots(a, b, c) {
-    if (a === 0)
-        return b === 0 ? [] : [-c / b];
-    const d = b * b - 4 * a * c;
-    if (d < 0)
-        return [];
-    const q = -(b + (b < 0 ? -1 : 1) * Math.sqrt(d)) / 2;
-    return q === 0 ? [-b / (2 * a)] : [q / a, c / q];
-}
 /** Isolate roots between derivative extrema; no subdivision contact grouping. */
 function lineBezierIntersection(line, curve, eps) {
     if (line[0] !== "L" || (curve[0] !== "C" && curve[0] !== "Q"))
@@ -1640,16 +1570,9 @@ function lineBezierIntersection(line, curve, eps) {
                 v[i] = (1 - t) * v[i] + t * v[i + 1];
         return v[0];
     };
-    const [a, b, c, d] = values;
-    const extrema = curve[0] === "Q"
-        ? quadraticRoots(0, a - 2 * b + c, b - a)
-        : quadraticRoots(-a + 3 * b - 3 * c + d, 2 * (a - 2 * b + c), b - a);
-    const cuts = [
-        0,
-        ...extrema.filter((t) => t > 0 && t < 1).sort((a, b) => a - b),
-        1,
-    ];
+    const cuts = [0, ...bezierExtrema(values), 1];
     const roots = new Set();
+    const sameSign = (a, b) => a < 0 === b < 0;
     // The distance controls and degree-three De Casteljau evaluation use
     // fewer than 32 rounded operations along any dependency chain. Retain a
     // stationary contact whose residual cannot be distinguished from that
@@ -1661,13 +1584,13 @@ function lineBezierIntersection(line, curve, eps) {
             (i > 0 &&
                 i < cuts.length - 1 &&
                 Math.abs(f) <= roundoff &&
-                at(cuts[i - 1]) < 0 === f < 0 &&
-                at(cuts[i + 1]) < 0 === f < 0))
+                sameSign(at(cuts[i - 1]), f) &&
+                sameSign(at(cuts[i + 1]), f)))
             roots.add(t);
     }
     for (let i = 1; i < cuts.length; i++) {
         let lo = cuts[i - 1], hi = cuts[i], flo = at(lo), fhi = at(hi);
-        if (flo === 0 || fhi === 0 || flo < 0 === fhi < 0)
+        if (flo === 0 || fhi === 0 || sameSign(flo, fhi))
             continue;
         for (;;) {
             const mid = (lo + hi) / 2;
@@ -1678,7 +1601,7 @@ function lineBezierIntersection(line, curve, eps) {
                 lo = hi = mid;
                 break;
             }
-            if (f < 0 === flo < 0) {
+            if (sameSign(f, flo)) {
                 lo = mid;
                 flo = f;
             }
@@ -1725,6 +1648,11 @@ function lineSegmentsIntersect(seg1, seg2, eps) {
     return !!lineSegmentIntersection(seg1, seg2, eps);
 }
 
+/*
+ * SPDX-FileCopyrightText: 2024 Adam Platkevič <rflashster@gmail.com>
+ *
+ * SPDX-License-Identifier: MIT
+ */
 function hasAtMostOneCrossing(a, b) {
     const differences = (seg) => {
         const points = seg.slice(1);
@@ -1781,16 +1709,7 @@ function subdivideIntersectionSegment(intSeg) {
     ];
 }
 function pathSegmentToLineSegment(seg) {
-    switch (seg[0]) {
-        case "L":
-            return [seg[1], seg[2]];
-        case "C":
-            return [seg[1], seg[4]];
-        case "Q":
-            return [seg[1], seg[3]];
-        case "A":
-            return [seg[1], seg[7]];
-    }
+    return [seg[1], getEndPoint(seg)];
 }
 function intersectionSegmentsOverlap({ seg: seg0, boundingBox: boundingBox0 }, { seg: seg1, boundingBox: boundingBox1 }, eps) {
     if (seg0[0] === "L") {
@@ -1811,33 +1730,26 @@ function intersectionSegmentsOverlap({ seg: seg0, boundingBox: boundingBox0 }, {
     }
 }
 function segmentsEqual(seg0, seg1, eps) {
-    const type = seg0[0];
-    if (seg1[0] !== type)
+    if (seg0[0] !== seg1[0])
         return false;
-    switch (type) {
-        case "L":
-            return (vectorsEqual(seg0[1], seg1[1], eps) &&
-                vectorsEqual(seg0[2], seg1[2], eps));
-        case "C":
-            return (vectorsEqual(seg0[1], seg1[1], eps) &&
-                vectorsEqual(seg0[2], seg1[2], eps) &&
-                vectorsEqual(seg0[3], seg1[3], eps) &&
-                vectorsEqual(seg0[4], seg1[4], eps));
-        case "Q":
-            return (vectorsEqual(seg0[1], seg1[1], eps) &&
-                vectorsEqual(seg0[2], seg1[2], eps) &&
-                vectorsEqual(seg0[3], seg1[3], eps));
-        case "A": {
-            return (vectorsEqual(seg0[1], seg1[1], eps) &&
-                Math.abs(seg0[2] - seg1[2]) < eps &&
-                Math.abs(seg0[3] - seg1[3]) < eps &&
-                (Math.abs(seg0[2] - seg0[3]) < eps ||
-                    Math.abs(seg0[4] - seg1[4]) < eps) && // TODO: Handle rotations by Pi/2.
-                seg0[5] === seg1[5] &&
-                seg0[6] === seg1[6] &&
-                vectorsEqual(seg0[7], seg1[7], eps));
-        }
+    if (seg0[0] === "A" && seg1[0] === "A") {
+        // Rotation of a circular arc leaves its shape unchanged. Elliptical
+        // arcs entering the graph have their radii and rotation normalized.
+        return (vectorsEqual(seg0[1], seg1[1], eps) &&
+            Math.abs(seg0[2] - seg1[2]) < eps &&
+            Math.abs(seg0[3] - seg1[3]) < eps &&
+            (Math.abs(seg0[2] - seg0[3]) < eps ||
+                Math.abs(seg0[4] - seg1[4]) < eps) &&
+            seg0[5] === seg1[5] &&
+            seg0[6] === seg1[6] &&
+            vectorsEqual(seg0[7], seg1[7], eps));
     }
+    // Line and Bezier tuples contain only points after the segment type.
+    for (let i = 1; i < seg0.length; i++) {
+        if (!vectorsEqual(seg0[i], seg1[i], eps))
+            return false;
+    }
+    return true;
 }
 function lineSegmentsCollinear(a, b, eps) {
     // Parallel directions alone do not establish collinearity; nor is a
@@ -1873,46 +1785,15 @@ function collinearLineSegmentIntersection(a, b) {
     ];
     return lo === hi ? [pair(lo)] : [pair(lo), pair(hi)];
 }
-/*
- Collapses the many reports a single crossing can generate back into one.
-
- Where two curves meet at a shallow angle, subdivision cannot separate the
- crossing from its surroundings: it keeps bisecting until the leaves are
- straight enough to intersect as lines, and then a whole run of neighbouring
- leaf pairs each report a hit. A circle against the cubic that approximates it
- produced 146 points across the two paths where 8 are geometrically possible,
- and every spurious one becomes a vertex, an edge, and eventually a sliver
- face — that case ended up with 103 faces claiming to be the outer one.
-
- Two reports are the same crossing when the curves stay within eps.point of
- each other all the way between them. That asks the question directly, in the
- terms the rest of the library already uses for whether two places are the
- same place, and it distinguishes the two situations that matter: curves that
- osculate stay together across the whole run of spurious reports, while curves
- that cross transversally have pulled well apart before the next genuine
- crossing.
-
- Earlier attempts keyed on the subdivision's own leaves instead — their
- adjacency, then their size as a measure of how well a report is placed. Both
- failed, and in opposite directions. Leaves are far finer than the spread of
- reports around an osculating contact, so grouping by them left it in pieces;
- and they are far coarser than the true accuracy of a transversal crossing,
- where the line-line solve inside the leaf is good to the leaf's sagitta
- rather than its width, so grouping by them merged genuinely distinct
- crossings in real-02 and lost five faces.
-
- The representative is the report whose parameters put the two curves closest
- together, not an average of the group. The split points these produce have to
- land within eps.point of each other or the graph will not merge them into a
- single vertex, and averaging across a group spanning 2.7e-4 breaks exactly
- that.
-*/
+// Adjacent subdivision leaves can report the same shallow contact. Sample
+// the distance between the curves along the parameter interval joining two
+// reports. Separation inside that interval distinguishes nearby crossings.
 const SEPARATION_SAMPLES = 8;
 // Refine both curve parameters together. A correspondence constrained to a
 // straight line in parameter space can miss a second, shallow crossing.
+// This includes arcs: chord fractions are only initial parameter estimates,
+// especially for a flat Bezier whose speed along the chord is not constant.
 function refineRoot(seg0, seg1, initial) {
-    if (seg0[0] === "A" || seg1[0] === "A")
-        return initial;
     let best = initial;
     const roundoff = 32 *
         Number.EPSILON *
@@ -1952,9 +1833,8 @@ function segmentCoordinateScale(seg) {
     return Math.max(...seg.flatMap((value) => Array.isArray(value) ? value.map(Math.abs) : []), ...(seg[0] === "A" ? [Math.abs(seg[2]), Math.abs(seg[3])] : []));
 }
 function rootUncertainty(seg0, seg1, candidate) {
-    // This arithmetic envelope covers polynomial evaluation. Arc sampling
-    // also reconstructs an ellipse and uses transcendental functions, so its
-    // contacts retain the geometric grouping check below.
+    // The polynomial rounding estimate excludes ellipse reconstruction and
+    // trigonometry. For arcs, staysTogether compares sampled distances alone.
     if (seg0[0] === "A" || seg1[0] === "A")
         return [Infinity, Infinity];
     const a = createVector(), b = createVector();
@@ -1994,29 +1874,9 @@ function staysTogether(seg0, seg1, a, b, eps) {
     }
     return true;
 }
-/*
- Two arcs of one ellipse, solved rather than subdivided.
-
- Bisection cannot resolve a shared arc: the two curves never separate, so it
- recurses to the leaf size the whole way along the overlap and reports a hit
- from every leaf pair that reaches the bottom. The leaf-level short-circuits
- further down only rescue the case where both sides cover the same extent and
- so halve into matching pieces — a quarter arc against that same quarter arc,
- forwards or reversed. A quarter arc against the 60 degrees of it a neighbour
- shares, or against the semicircle that contains it, never lines up however far
- down the recursion goes, and the entire run is bisected.
-
- The centre parametrization answers it outright. Two arcs lying on one ellipse
- overlap over an interval of angle, which intersects in closed form, and the
- ends of that interval convert straight back to a parameter on each arc. It is
- the curved counterpart of what `lineSegmentsCollinear` does for a pair of
- lines, and the reason sharing a straight edge is cheap where sharing a curved
- one is not.
-
- Returning null means "not a common ellipse, subdivide as usual". An empty
- array is an answer — two arcs of one ellipse whose angles do not meet — and
- not an abstention.
-*/
+// For arcs on a common ellipse, intersect their angular intervals directly.
+// An empty interval means the arcs are disjoint. Return null if this test
+// cannot establish a common ellipse and subdivision must decide.
 const TAU_ARC = 2 * Math.PI;
 function coincidentArcIntersection(seg0, seg1, eps) {
     if (seg0[0] !== "A" || seg1[0] !== "A")
@@ -2034,8 +1894,7 @@ function coincidentArcIntersection(seg0, seg1, eps) {
     const biggest = Math.max(c0.rx, c0.ry);
     if (!(biggest > 0))
         return null;
-    // How far round the rim `eps.point` reaches. Everything angular below is
-    // measured against this so the test means the same thing at any size.
+    // Convert the point tolerance to an angle using the largest radius.
     const angleEps = eps.point / biggest;
     /*
      A circle looks the same however it is turned, an ellipse only after half a
@@ -2052,20 +1911,9 @@ function coincidentArcIntersection(seg0, seg1, eps) {
         Math.abs(c1.deltaTheta) < angleEps) {
         return null;
     }
-    /*
-     `theta` is measured in the ellipse's own frame, the one `phi` turns it
-     into, so two arcs of the same circle written with different `phi` have
-     ranges that cannot be compared until both are brought into the world
-     frame. Adding `phi` does exactly that for a circle, where the frame is a
-     symmetry and the world angle is `theta + phi`; and it stays consistent for
-     an ellipse written half a turn around, where `phi + 180` and `theta + pi`
-     name the same point. Those are the only two spellings accepted above.
-
-     Comparing the two ranges without this makes two drawings of one circle
-     look as though their angles never meet. There is no safety net for that:
-     this function is authoritative when it returns an array, so the pair would
-     be reported as not intersecting at all.
-    */
+    // Arc parameters are relative to each ellipse’s rotated axes. Add the
+    // axis rotation before comparing spans so equivalent circles and
+    // half-turned ellipses use a common angular frame.
     const off0 = deg2rad(c0.phi);
     const off1 = deg2rad(c1.phi);
     // Each arc as an increasing interval of angle; direction is carried by
@@ -2112,58 +1960,22 @@ function coincidentArcIntersection(seg0, seg1, eps) {
  endpoints are checked first: they have to cross-match before it is worth
  building the reversed segment at all.
 */
-function segmentEndPoint(seg) {
-    switch (seg[0]) {
-        case "L":
-            return seg[2];
-        case "C":
-            return seg[4];
-        case "Q":
-            return seg[3];
-        case "A":
-            return seg[7];
-    }
-}
 function leavesCoincideReversed(seg0, seg1, eps) {
     if (seg0[0] !== seg1[0])
         return false;
     // `seg[1]` is the start point whatever the type. Read the endpoints in
     // place rather than through `pathSegmentToLineSegment`, which builds a
     // pair: this runs on every surviving leaf pair of every subdivision.
-    if (!vectorsEqual(seg0[1], segmentEndPoint(seg1), eps.point) ||
-        !vectorsEqual(segmentEndPoint(seg0), seg1[1], eps.point)) {
+    if (!vectorsEqual(seg0[1], getEndPoint(seg1), eps.point) ||
+        !vectorsEqual(getEndPoint(seg0), seg1[1], eps.point)) {
         return false;
     }
     return segmentsEqual(seg0, reversePathSegment(seg1), eps.point);
 }
-/*
- Recovers the stretch a group of reports covers, when it covers one at all.
-
- A group whose members stay together over a run is not one crossing seen many
- times over; it is an overlap, and collapsing it to a point dissolves a shared
- boundary. How many reports the group holds says nothing about which of the two
- it is: a coincident pair can come out of grouping as a single report, while
- two curves that merely run close together and cross repeatedly leave several.
- The run's *extent* is the signal, and it is what this reads.
-
- Two segments of the same type that coincide do so under a linear
- correspondence between their parameters: the same arc of the same circle, the
- same stretch of the same line. So the ends of the run are wherever that
- correspondence first leaves either segment's [0, 1] range, and can be solved
- for rather than searched. The outermost reports are no use on their own —
- each sits somewhere inside the last leaf that still overlapped, which is
- `eps.linear` across, where the split has to land within `eps.point` of its
- partner or `findVertices` will not merge the two into one vertex.
-
- Returns null when the group turns out not to describe an overlap, and the
- caller falls back to treating it as a single contact. Every reason to bail is
- checked against the geometry rather than assumed: the correspondence has to be
- well conditioned, the run has to be longer than `eps.point` — otherwise it is
- a point contact wearing a group's clothes — and the two curves have to stay
- within `eps.point` of each other all along the stretch that comes back. The
- correspondence is fitted from two reports, so that last check is what stops a
- bad fit from splitting where there is nothing to split.
-*/
+// For overlapping segments with a linear parameter correspondence, fit the
+// map from the first and last reports. Intersect both parameter domains
+// and sample the proposed overlap to verify the curves coincide. A short
+// or poorly conditioned run falls back to a single contact.
 const OVERLAP_VERIFY_SAMPLES = 16;
 function overlapEnds(seg0, seg1, group, eps) {
     if (group.length < 2)
@@ -2225,18 +2037,8 @@ function groupCandidates(seg0, seg1, candidates, eps) {
             groups.push([sorted[i]]);
         }
     }
-    /*
-     Only same-type pairs are considered for overlap. `findVertices` merges
-     coincident edges with `segmentsEqual`, which compares representations and
-     rejects two spellings of the same curve out of hand — a line against a
-     zero-radius arc, or against a cubic whose controls are collinear, are
-     identical to the last bit and still report as different. Splitting a pair
-     the merge will then refuse to join would leave two edges lying on top of
-     each other bounding nothing between them, which is worse than reporting a
-     single contact where an overlap exists. `lineariseDegenerateSegment` is
-     what brings such pairs to a common spelling early enough for this test to
-     accept them.
-    */
+    // Coincident edges can merge only when their segment representations
+    // match. Input normalization gives straight traversals a common form.
     const sameType = seg0[0] === seg1[0];
     return groups.flatMap((group) => {
         const ends = sameType ? overlapEnds(seg0, seg1, group, eps) : null;
@@ -2245,24 +2047,9 @@ function groupCandidates(seg0, seg1, candidates, eps) {
         return [refineContact(seg0, seg1, group)];
     });
 }
-/*
- Pins a grouped contact down to where the curves actually meet.
-
- The reports in a group are scattered along the run the subdivision could not
- resolve, and the nearest of them can still sit well off the true contact: on
- the circle-against-its-own-cubic case the best report of one group was 2.4e-5
- away from the tangency. That is small, but splitting both curves there rather
- than at the contact leaves them crossing at a shallow angle instead of
- touching, and the incidence angles at the resulting vertex then differ by
- 1.4e-7 — far too much for the sort to recognize as a tie, so it orders them on
- that instead of on curvature and traces the faces wrongly.
-
- The group brackets the contact, so a golden-section search along the straight
- correspondence between its outermost reports finds it. Only groups with
- something to refine are touched: a single report comes from a leaf pair that
- crossed squarely, where the line-line solve inside the leaf is already as good
- as this could be.
-*/
+// Approximate the contact by minimizing the gap along the parameter line
+// between the outermost reports. Keep the best original report if the
+// golden-section search cannot improve its residual.
 const INV_GOLDEN = (Math.sqrt(5) - 1) / 2;
 function refineContact(seg0, seg1, group) {
     let best = group[0];
@@ -2333,6 +2120,14 @@ function polynomialHullsOverlap(a, b) {
 }
 function pathSegmentIntersection(a, b, eps) {
     const resolution = eps.point;
+    if ([a, b].some((s) => s[0] === "L" && s[1][0] === s[2][0] && s[1][1] === s[2][1]))
+        return [];
+    // Intersections depend on relative coordinates. A distant unrelated path
+    // must not enlarge the arithmetic envelope of this pair's tiny contacts.
+    const p = a[1], q = b[1];
+    const origin = p[0] < q[0] || (p[0] === q[0] && p[1] < q[1]) ? p : q;
+    a = translateSegment(a, -origin[0], -origin[1]);
+    b = translateSegment(b, -origin[0], -origin[1]);
     // Nearby polynomial curves are not necessarily coincident. Bound that
     // comparison by evaluation error, independently of subdivision resolution.
     if (a[0] !== "A" && b[0] !== "A")
@@ -2342,9 +2137,13 @@ function pathSegmentIntersection(a, b, eps) {
                 Number.EPSILON *
                 (segmentCoordinateScale(a) + segmentCoordinateScale(b))),
         };
+    // An endpoint can meet the other line within the input coincidence
+    // tolerance without making the two supporting lines collinear. Using the
+    // arithmetic overlap envelope for both decisions misses such contacts.
+    const endpointEps = a[0] === "L" && b[0] === "L" ? { ...eps, point: resolution } : eps;
     eps = {
         ...eps,
-        param: Math.min(parameterTolerance(a, eps), parameterTolerance(b, eps)),
+        param: Math.min(parameterTolerance(a, endpointEps), parameterTolerance(b, endpointEps)),
     };
     // Give each unordered pair the same numerical solve regardless of which
     // operand the broad-phase traversal encounters first. This does not decide
@@ -2354,9 +2153,7 @@ function pathSegmentIntersection(a, b, eps) {
         return intersectOrdered(b, a, eps, resolution).map(([s, t]) => [t, s]);
     return intersectOrdered(a, b, eps, resolution);
 }
-function intersectOrdered(origSeg0, origSeg1, eps, resolution) {
-    const seg0 = origSeg0;
-    const seg1 = origSeg1;
+function intersectOrdered(seg0, seg1, eps, resolution) {
     if (seg0[0] === "L" && seg1[0] === "L") {
         const segLine0 = [seg0[1], seg0[2]];
         const segLine1 = [seg1[1], seg1[2]];
@@ -2379,7 +2176,7 @@ function intersectOrdered(origSeg0, origSeg1, eps, resolution) {
     if (circularArcs)
         return circularArcs;
     // https://math.stackexchange.com/questions/20321/how-can-i-tell-when-two-cubic-b%C3%A9zier-curves-intersect
-    let pairs = [
+    const pairs = [
         [
             {
                 seg: seg0,
@@ -2396,11 +2193,10 @@ function intersectOrdered(origSeg0, origSeg1, eps, resolution) {
         ],
     ];
     const polynomialPair = seg0[0] !== "A" && seg1[0] !== "A";
-    const coincidenceTolerance = eps.point;
     const candidates = [];
     function pushCandidate(t0, t1) {
-        const p = samplePathSegmentAt(origSeg0, t0);
-        const q = samplePathSegmentAt(origSeg1, t1);
+        const p = samplePathSegmentAt(seg0, t0);
+        const q = samplePathSegmentAt(seg1, t1);
         candidates.push({
             t0,
             t1,
@@ -2410,10 +2206,10 @@ function intersectOrdered(origSeg0, origSeg1, eps, resolution) {
     // Connected segments provide exact endpoint roots. Seed them explicitly:
     // subdivision near a tangent can otherwise report only an approximate
     // nearby contact and introduce a spurious short edge.
-    for (const t0 of polynomialPair ? [0, 1] : []) {
-        const p = t0 ? segmentEndPoint(seg0) : seg0[1];
+    for (const t0 of [0, 1]) {
+        const p = t0 ? getEndPoint(seg0) : seg0[1];
         for (const t1 of [0, 1]) {
-            const q = t1 ? segmentEndPoint(seg1) : seg1[1];
+            const q = t1 ? getEndPoint(seg1) : seg1[1];
             if (p[0] === q[0] && p[1] === q[1])
                 pushCandidate(t0, t1);
         }
@@ -2442,34 +2238,13 @@ function intersectOrdered(origSeg0, origSeg1, eps, resolution) {
     // depth rather than the breadth of a coincident run. No pair is discarded.
     while (pairs.length) {
         const [seg0, seg1] = pairs.pop();
-        if (segmentsEqual(seg0.seg, seg1.seg, coincidenceTolerance)) {
-            /*
-                 The two leaves are the same piece of curve. Record how far the
-                 run reaches rather than dropping the pair: `groupCandidates`
-                 recovers the shared stretch from the ends of the reports, so
-                 with nothing recorded here a boundary shared exactly — one
-                 whose parametrizations line up leaf for leaf — yields no
-                 reports along its whole length. Subdividing further is
-                 pointless either way, so the pair stops here.
-                */
+        if (segmentsEqual(seg0.seg, seg1.seg, eps.point)) {
+            // The ends of a coincident leaf delimit a shared boundary.
             pushCandidate(seg0.startParam, seg1.startParam);
             pushCandidate(seg0.endParam, seg1.endParam);
             continue;
         }
-        if (leavesCoincideReversed(seg0.seg, seg1.seg, {
-            ...eps,
-            point: coincidenceTolerance,
-        })) {
-            /*
-                 The same, for a leaf traversed the other way round. It needs a
-                 test of its own because `segmentsEqual` compares endpoints in
-                 order and so never fires on a reversed pair; without it the
-                 subdivision grinds the whole coincident run down to
-                 `eps.linear`, which for a pair sharing a long stretch is
-                 thousands of leaf pairs and seconds of work. The
-                 correspondence crosses over: the start of one leaf is the end
-                 of the other.
-                */
+        if (leavesCoincideReversed(seg0.seg, seg1.seg, eps)) {
             pushCandidate(seg0.startParam, seg1.endParam);
             pushCandidate(seg0.endParam, seg1.startParam);
             continue;
@@ -2491,54 +2266,30 @@ function intersectOrdered(origSeg0, origSeg1, eps, resolution) {
         }
         if (isLinear0 && isLinear1) {
             pushLineSegmentIntersection(seg0, seg1);
+            continue;
         }
-        else {
-            let subdivided0;
-            let subdivided1;
-            if (!isLinear0 && !isLinear1) {
-                /*
-                     Split only the larger piece when their boxes differ. In
-                     addition to avoiding an unnecessary four-way product,
-                     this lets an exact De Casteljau child meet the unsplit
-                     copy of that child on the next iteration, where
-                     `segmentsEqual` recognizes the coincident run outright.
-                     Splitting both sides forever preserves their 2:1
-                     parameter-size ratio and reduces an identical curve to
-                     thousands of leaves before discovering the same fact.
-                    */
-                const extent0 = boundingBoxMaxExtent(seg0.boundingBox);
-                const extent1 = boundingBoxMaxExtent(seg1.boundingBox);
-                if (extent0 > extent1) {
-                    subdivided0 = subdivideIntersectionSegment(seg0);
-                    subdivided1 = [seg1];
-                }
-                else if (extent1 > extent0) {
-                    subdivided0 = [seg0];
-                    subdivided1 = subdivideIntersectionSegment(seg1);
-                }
-                else {
-                    subdivided0 = subdivideIntersectionSegment(seg0);
-                    subdivided1 = subdivideIntersectionSegment(seg1);
-                }
-            }
-            else {
-                subdivided0 = isLinear0
-                    ? [seg0]
-                    : subdivideIntersectionSegment(seg0);
-                subdivided1 = isLinear1
-                    ? [seg1]
-                    : subdivideIntersectionSegment(seg1);
-            }
-            for (const seg0 of subdivided0) {
-                for (const seg1 of subdivided1) {
-                    if (intersectionSegmentsOverlap(seg0, seg1, eps)) {
-                        pairs.push([seg0, seg1]);
-                    }
-                }
+        // Split the larger unresolved piece, or both on a tie. This lets a
+        // subdivided curve meet an identical unsplit child on the next visit.
+        let split0 = !isLinear0;
+        let split1 = !isLinear1;
+        if (split0 && split1) {
+            const extent0 = boundingBoxMaxExtent(seg0.boundingBox);
+            const extent1 = boundingBoxMaxExtent(seg1.boundingBox);
+            if (extent0 < extent1)
+                split0 = false;
+            if (extent1 < extent0)
+                split1 = false;
+        }
+        const parts0 = split0 ? subdivideIntersectionSegment(seg0) : [seg0];
+        const parts1 = split1 ? subdivideIntersectionSegment(seg1) : [seg1];
+        for (const a of parts0) {
+            for (const b of parts1) {
+                if (intersectionSegmentsOverlap(a, b, eps))
+                    pairs.push([a, b]);
             }
         }
     }
-    return groupCandidates(origSeg0, origSeg1, candidates.map((c) => refineRoot(origSeg0, origSeg1, c)), eps);
+    return groupCandidates(seg0, seg1, candidates.map((c) => refineRoot(seg0, seg1, c)), eps);
 }
 
 const binomial = [
@@ -2551,9 +2302,7 @@ const binomial = [
 ];
 /** Contribution to the signed area integral, relative to a nearby origin. */
 function segmentArea(segment, origin) {
-    const seg = segment.map((value) => Array.isArray(value)
-        ? [value[0] - origin[0], value[1] - origin[1]]
-        : value);
+    const seg = translateSegment(segment, -origin[0], -origin[1]);
     if (seg[0] === "A") {
         const start = seg[1], end = seg[7], arc = arcSegmentToCenter(seg);
         if (!arc)
@@ -2613,7 +2362,6 @@ function isString(val) {
 function isBoolean(val) {
     return typeof val === "boolean";
 }
-const hasOwn = Object.hasOwn;
 function memoizeWeak(fn) {
     const cache = new WeakMap();
     return (obj, ...args) => {
@@ -2640,12 +2388,44 @@ function* map(iter, fn) {
     }
 }
 
+const bits = new DataView(new ArrayBuffer(8));
+// Represent a finite double exactly as an integer times a power of two.
+function dyadic(value) {
+    if (!Number.isFinite(value))
+        throw new Error("Non-finite orientation coordinate");
+    bits.setFloat64(0, value);
+    const hi = bits.getUint32(0), lo = bits.getUint32(4);
+    const exponent = (hi >>> 20) & 2047;
+    let significand = (BigInt(hi & 0xfffff) << 32n) | BigInt(lo);
+    if (exponent)
+        significand |= 1n << 52n;
+    if (hi >>> 31)
+        significand = -significand;
+    return [significand, exponent ? exponent - 1075 : -1074];
+}
+// Sign of (a - origin) x (b - origin). The fast determinant is accepted only
+// outside its subtraction/product rounding envelope. Ambiguous signs, overflow
+// and underflow fall back to exact arithmetic on the input doubles, so a tiny
+// real angle is never classified as collinear by a scene-sized tolerance.
+function orientation(origin, a, b) {
+    const left = (a[0] - origin[0]) * (b[1] - origin[1]);
+    const right = (a[1] - origin[1]) * (b[0] - origin[0]);
+    const determinant = left - right;
+    const error = 8 * Number.EPSILON * (Math.abs(left) + Math.abs(right));
+    if (Number.isFinite(error) && error > 0 && Math.abs(determinant) > error)
+        return Math.sign(determinant);
+    const values = [...origin, ...a, ...b].map(dyadic);
+    const exponent = Math.min(...values.map(([, e]) => e));
+    const [ox, oy, ax, ay, bx, by] = values.map(([n, e]) => n << BigInt(e - exponent));
+    const exact = (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
+    return exact > 0n ? 1 : exact < 0n ? -1 : 0;
+}
+
 /*
  * SPDX-FileCopyrightText: 2024 Adam Platkevič <rflashster@gmail.com>
  *
  * SPDX-License-Identifier: MIT
  */
-const TAU_ANGLE = 2 * Math.PI;
 const INTERSECTION_TREE_DEPTH = 8;
 const POINT_TREE_DEPTH = 8;
 var PathBooleanOperation;
@@ -2662,61 +2442,105 @@ var FillRule;
     FillRule[FillRule["NonZero"] = 0] = "NonZero";
     FillRule[FillRule["EvenOdd"] = 1] = "EvenOdd";
 })(FillRule || (FillRule = {}));
-function makeParents(count, index) {
-    const parents = new Array(count).fill(false);
-    parents[index] = true;
-    return parents;
+function withEndpoints(seg, start, end) {
+    const copy = seg.slice();
+    copy[1] = start;
+    copy[copy.length - 1] = end;
+    return copy;
 }
-function numberArraysEqual(a, b) {
-    if (a.length !== b.length)
-        return false;
-    for (let i = 0; i < a.length; i++) {
-        if (a[i] !== b[i])
-            return false;
-    }
-    return true;
-}
-function orBooleansInto(target, source) {
-    for (let i = 0; i < source.length; i++) {
-        if (source[i])
-            target[i] = true;
-    }
-}
-/*
- Records a path joining an already-created edge, and which way round it runs.
-
- `windings[i]` is the signed number of times path i traverses this half-edge in
- the half-edge's own direction, so the two half-edges always hold opposite
- values and crossing one moves path i's winding number by exactly that much.
- `againstForward` says which way round the joining path goes.
-
- It accumulates rather than assigns, for two reasons. Only the joining path's
- own slots are touched, so the orientations of the paths already sharing the
- edge survive; assigning the whole array would wipe them, and Intersection and
- Exclusion would then depend on the order of the inputs wherever two paths
- share a collinear edge. And a path is free to run along the same edge more
- than once — a subpath that goes round twice covers its interior with a winding
- number of two, which non-zero and even-odd disagree about — so a count is
- needed where a flag would report both traversals as one.
-*/
-function addWinding(existingEdge, parents, againstForward) {
-    const [, forward, backward] = existingEdge;
-    const step = againstForward ? -1 : 1;
-    for (let i = 0; i < parents.length; i++) {
-        if (!parents[i])
+// Endpoint coincidence belongs to input normalization, before intersections.
+// Snapping already-split edges can create new crossings without splitting them.
+function normalizeInputEndpoints(edges, eps, extent) {
+    const radii = new Map();
+    const radius = (p) => radii.get(p[0])?.get(p[1]) ?? eps.point;
+    const roundoff = 64 * Number.EPSILON * extent;
+    for (const { seg } of edges) {
+        const a = getStartPoint(seg), b = getEndPoint(seg);
+        const length = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        // Retain deliberately short input edges; numerical copies of one
+        // endpoint must not reduce the entire neighborhood to a zero radius.
+        if (length <= roundoff)
             continue;
-        forward.windings[i] += step;
-        backward.windings[i] -= step;
+        for (const p of [a, b]) {
+            let column = radii.get(p[0]);
+            if (!column)
+                radii.set(p[0], (column = new Map()));
+            column.set(p[1], Math.min(radius(p), length / 2));
+        }
+    }
+    let bounds = null;
+    for (const { seg } of edges)
+        for (const p of [getStartPoint(seg), getEndPoint(seg)])
+            bounds = mergeBoundingBoxes(bounds, boundingBoxAroundPoint(p, eps.point));
+    if (!bounds)
+        return;
+    const tree = new QuadTree(bounds, POINT_TREE_DEPTH);
+    const representatives = new WeakMap();
+    const order = (a, b) => a[0] - b[0] || a[1] - b[1];
+    // Prefer original incoming endpoints when a path stores the same join
+    // with slightly different coordinates on its two incident segments.
+    const points = [
+        ...edges.map(({ seg }) => getEndPoint(seg)).sort(order),
+        ...edges.map(({ seg }) => getStartPoint(seg)).sort(order),
+    ];
+    for (const point of points) {
+        let closest, distance = radius(point);
+        for (const p of tree.find(boundingBoxAroundPoint(point, distance))) {
+            const d = Math.hypot(point[0] - p.point[0], point[1] - p.point[1]);
+            if (d === 0 || d < Math.min(distance, p.radius)) {
+                closest = p;
+                distance = d;
+            }
+        }
+        if (!closest) {
+            closest = { point, radius: radius(point) };
+            tree.insert(boundingBoxAroundPoint(point, 0), closest);
+        }
+        else
+            closest.radius = Math.min(closest.radius, radius(point));
+        representatives.set(point, closest.point);
+    }
+    for (const edge of edges) {
+        edge.seg = withEndpoints(edge.seg, representatives.get(getStartPoint(edge.seg)), representatives.get(getEndPoint(edge.seg)));
     }
 }
-function createObjectCounter() {
-    let i = 0;
-    return memoizeWeak(() => i++);
+// A collinear Bezier can overshoot and retrace its chord. Split at its
+// derivative extrema before representing each monotone traversal as a line;
+// coincident-edge winding accumulation then cancels the retraced runs.
+function splitLinearBeziers(edges) {
+    const count = edges.length;
+    for (let i = 0; i < count; i++) {
+        const edge = edges[i], seg = edge.seg;
+        if (seg[0] !== "C" && seg[0] !== "Q")
+            continue;
+        const start = getStartPoint(seg), end = getEndPoint(seg);
+        if (vectorsEqual(start, end))
+            continue;
+        const points = seg.slice(1);
+        if (!points.every((p) => orientation(start, end, p) === 0))
+            continue;
+        const axis = Math.abs(end[0] - start[0]) >= Math.abs(end[1] - start[1]) ? 0 : 1;
+        const values = points.map((p) => p[axis] - start[axis]);
+        const scale = Math.max(...values.map(Math.abs));
+        const cuts = [...new Set(bezierExtrema(values.map((v) => v / scale)))];
+        const vertices = [
+            start,
+            ...cuts.map((t) => samplePathSegmentAt(seg, t)),
+            end,
+        ];
+        for (let j = 1; j < vertices.length; j++) {
+            const child = {
+                seg: ["L", vertices[j - 1], vertices[j]],
+                input: edge.input,
+            };
+            if (j === 1)
+                edges[i] = child;
+            else
+                edges.push(child);
+        }
+    }
 }
-function segmentToEdge(pathCount, index) {
-    return (seg) => ({ seg, parents: makeParents(pathCount, index) });
-}
-function splitAtSelfIntersections(edges, eps) {
+function splitAtSelfIntersections(edges) {
     // A non-collinear cubic has at most one isolated self-intersection.
     // Its children cannot introduce another one. Rechecking appended children
     // rediscovered rounded endpoint contacts and grew the edge array forever.
@@ -2729,299 +2553,283 @@ function splitAtSelfIntersections(edges, eps) {
         if (!intersection)
             continue;
         let segment = edge.seg;
-        const param = parameterTolerance(segment, eps);
         let previous = 0;
         const children = [];
         for (const t of intersection) {
-            if (t <= previous + param || t >= 1 - param)
+            if (t <= previous || t >= 1)
                 continue;
             const [first, rest] = splitCubicSegmentAt(segment, (t - previous) / (1 - previous));
-            children.push({ seg: first, parents: edge.parents });
+            children.push(first);
             segment = rest;
             previous = t;
         }
         if (!children.length)
             continue;
-        children.push({ seg: segment, parents: edge.parents });
-        edges[i] = children[0];
-        edges.push(...children.slice(1));
+        children.push(segment);
+        // Both parameter values describe one self-intersection. Keep one
+        // shared endpoint instead of relying on a later proximity snap.
+        const point = children[0][4];
+        for (let j = 0; j < children.length - 1; j++) {
+            children[j][4] = point;
+            children[j + 1][1] = point;
+        }
+        edge.seg = children[0];
+        for (const seg of children.slice(1))
+            edges.push({ seg, input: edge.input });
+    }
+}
+function eventRoot(event) {
+    let root = event;
+    while (root.parent)
+        root = root.parent;
+    while (event.parent) {
+        const next = event.parent;
+        event.parent = root;
+        event = next;
+    }
+    return root;
+}
+const before = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+// Prefer an input endpoint as the shared vertex. Coordinate order breaks ties
+// independently of the order in which the incident edges were intersected.
+function joinEvents(a, b) {
+    a = eventRoot(a);
+    b = eventRoot(b);
+    if (a === b)
+        return;
+    if (a.rank < b.rank)
+        [a, b] = [b, a];
+    b.parent = a;
+    if (a.rank === b.rank)
+        a.rank++;
+    if ((b.endpoint && !a.endpoint) ||
+        (b.endpoint === a.endpoint && before(b.point, a.point))) {
+        a.point = b.point;
+        a.endpoint = b.endpoint;
     }
 }
 function splitAtIntersections(edges, eps) {
-    const withBoundingBox = edges.map((edge) => ({
-        ...edge,
-        boundingBox: (() => {
-            const box = pathSegmentBoundingBox(edge.seg);
-            // The narrow-phase solve admits endpoint parameters just outside
-            // [0,1]. Candidate selection must cover that same neighbourhood.
-            return expandBoundingBox(box, eps.point + eps.param * boundingBoxMaxExtent(box));
-        })(),
-    }));
-    const totalBoundingBox = withBoundingBox.reduce((acc, { boundingBox }) => mergeBoundingBoxes(acc, boundingBox), null);
-    if (!totalBoundingBox) {
-        return { edges: [], totalBoundingBox: null };
-    }
+    // Broad-phase bounds cover the same endpoint tolerance as the narrow phase.
+    const boxes = edges.map(({ seg }) => {
+        const box = pathSegmentBoundingBox(seg);
+        return expandBoundingBox(box, eps.point + eps.param * boundingBoxMaxExtent(box));
+    });
+    const totalBoundingBox = boxes.reduce(mergeBoundingBoxes, null);
+    if (!totalBoundingBox)
+        return [];
     const edgeTree = new QuadTree(totalBoundingBox, INTERSECTION_TREE_DEPTH);
-    const splitsPerEdge = {};
-    function addSplit(i, t, resolved) {
-        if (!hasOwn(splitsPerEdge, i))
-            splitsPerEdge[i] = [];
-        splitsPerEdge[i].push({ t, resolved });
-    }
-    for (let i = 0; i < withBoundingBox.length; i++) {
-        const edge = withBoundingBox[i];
-        const candidates = edgeTree.find(edge.boundingBox);
+    const endpointEvents = new Map();
+    const endpoint = (point) => {
+        const key = JSON.stringify(point);
+        let event = endpointEvents.get(key);
+        if (!event) {
+            event = { point, endpoint: true, rank: 0 };
+            endpointEvents.set(key, event);
+        }
+        return event;
+    };
+    const ends = edges.map(({ seg }) => [
+        endpoint(getStartPoint(seg)),
+        endpoint(getEndPoint(seg)),
+    ]);
+    const splitsPerEdge = edges.map(() => []);
+    for (let i = 0; i < edges.length; i++) {
+        const edge = edges[i];
+        const candidates = edgeTree.find(boxes[i]);
         for (const j of candidates) {
             const candidate = edges[j];
             const intersection = pathSegmentIntersection(edge.seg, candidate.seg, eps);
             const resolved = edge.seg[0] !== "A" && candidate.seg[0] !== "A";
             for (const [t0, t1] of intersection) {
-                addSplit(i, t0, resolved);
-                addSplit(j, t1, resolved);
+                const p = samplePathSegmentAt(edge.seg, Math.max(0, Math.min(1, t0)));
+                const q = samplePathSegmentAt(candidate.seg, Math.max(0, Math.min(1, t1)));
+                const event = {
+                    point: before(p, q) ? p : q,
+                    endpoint: false,
+                    rank: 0,
+                };
+                splitsPerEdge[i].push({ t: t0, resolved, event });
+                splitsPerEdge[j].push({ t: t1, resolved, event });
             }
         }
         /*
          Insert the edge to the tree here, after checking intersections.
          That way, each pair is only tested once.
         */
-        edgeTree.insert(edge.boundingBox, i);
+        edgeTree.insert(boxes[i], i);
     }
-    // Geometric merging can be wider than a resolved cut. Use the evaluation
-    // envelope here; local vertex radii below will preserve the resulting edge.
+    // Parameter reports inside the evaluation envelope do not locate distinct
+    // vertices. Consolidate their shared events on every incident edge, rather
+    // than independently discarding one half of an intersection.
     const splitEps = {
         ...eps,
         point: Math.min(eps.point, Math.max(Number.MIN_VALUE, 64 * Number.EPSILON * boundingBoxMaxExtent(totalBoundingBox))),
     };
-    const newEdges = [];
-    for (let i = 0; i < withBoundingBox.length; i++) {
-        const edge = withBoundingBox[i];
-        if (!hasOwn(splitsPerEdge, i)) {
-            newEdges.push(edge);
+    const pieces = [];
+    for (let i = 0; i < edges.length; i++) {
+        const edge = edges[i];
+        const splits = splitsPerEdge[i];
+        if (!splits.length) {
+            pieces.push({ edge, start: ends[i][0], end: ends[i][1] });
             continue;
         }
-        const splits = splitsPerEdge[i];
         // Numeric, not the default lexicographic sort: a parameter small
         // enough to stringify in exponential form ("1e-7") would otherwise
         // sort after "0.9" and the segment would be cut in the wrong order.
         splits.sort((a, b) => a.t - b.t || Number(b.resolved) - Number(a.resolved));
         let tmpSeg = edge.seg;
+        // Arc contacts are resolved to a distance, not a fixed parameter
+        // width. A parameter cap can leave two vertices inside one endpoint's
+        // coincidence neighborhood and manufacture a tiny duplicate face.
+        const contactParam = parameterTolerance(edge.seg, {
+            ...eps,
+            param: Infinity,
+        });
         const preciseParam = parameterTolerance(edge.seg, splitEps);
-        const contactParam = parameterTolerance(edge.seg, eps);
-        let prevT = 0, resolvedStart = true;
-        for (const { t, resolved } of splits) {
+        let prevT = 0, start = ends[i][0];
+        for (const { t, resolved, event } of splits) {
+            // Both kinds of consolidation preserve event identity, so every
+            // incident edge agrees on the resulting vertex.
             const param = resolved ? preciseParam : contactParam;
-            if (t >= 1 - param)
+            if (t >= 1 - param) {
+                joinEvents(event, ends[i][1]);
                 continue;
-            if (t <= prevT + param)
+            }
+            if (t <= prevT + param) {
+                joinEvents(event, start);
                 continue;
+            }
             const tt = (t - prevT) / (1 - prevT);
-            if (tt <= 0 || tt >= 1)
+            if (tt <= 0) {
+                joinEvents(event, start);
                 continue;
+            }
+            if (tt >= 1) {
+                joinEvents(event, ends[i][1]);
+                continue;
+            }
             prevT = t;
             const [seg1, seg2] = splitSegmentAt(tmpSeg, tt);
-            newEdges.push({
-                seg: seg1,
-                boundingBox: pathSegmentBoundingBox(seg1),
-                parents: edge.parents,
-                resolvedEnds: resolvedStart && resolved,
+            pieces.push({
+                edge: {
+                    seg: seg1,
+                    input: edge.input,
+                },
+                start,
+                end: event,
             });
+            start = event;
             tmpSeg = seg2;
-            resolvedStart = resolved;
         }
-        newEdges.push({
-            seg: tmpSeg,
-            boundingBox: pathSegmentBoundingBox(tmpSeg),
-            parents: edge.parents,
-            resolvedEnds: resolvedStart,
+        pieces.push({
+            edge: {
+                seg: tmpSeg,
+                input: edge.input,
+            },
+            start,
+            end: ends[i][1],
         });
     }
-    return { edges: newEdges, totalBoundingBox };
-}
-function findVertices(edges, boundingBox, eps, inputPoints) {
-    // An already-resolved edge must not disappear when its endpoints merge.
-    // Keep each merge neighborhood below half the incident edge length.
-    // Ignore numerical copies within the curve-evaluation rounding envelope.
-    const roundoff = 64 * Number.EPSILON * boundingBoxMaxExtent(boundingBox);
-    const pointRadii = new Map();
-    const pointRadius = (p) => pointRadii.get(p[0])?.get(p[1]) ?? eps.point;
-    for (const { seg, resolvedEnds } of edges) {
-        if (resolvedEnds === false)
-            continue;
-        const a = getStartPoint(seg), b = getEndPoint(seg);
-        const distance = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        if (distance <= roundoff)
-            continue;
-        for (const p of [a, b]) {
-            let column = pointRadii.get(p[0]);
-            if (!column)
-                pointRadii.set(p[0], (column = new Map()));
-            column.set(p[1], Math.min(pointRadius(p), distance / 2));
+    return pieces.map(({ edge, start, end }) => {
+        let seg = withEndpoints(edge.seg, eventRoot(start).point, eventRoot(end).point);
+        // Subdivision can round a Bezier piece to an exact straight run. Give
+        // it the same representation as an incident line before merging edges.
+        // No tolerance is used: a narrow but nonzero region must survive.
+        if (seg[0] === "C" || seg[0] === "Q") {
+            const points = seg.slice(1);
+            const a = points[0], b = points[points.length - 1];
+            const axis = Math.abs(b[0] - a[0]) >= Math.abs(b[1] - a[1]) ? 0 : 1;
+            const direction = Math.sign(b[axis] - a[axis]);
+            if (direction &&
+                points.every((p, i) => (p === a || p === b || orientation(a, b, p) === 0) &&
+                    (!i ||
+                        direction * (p[axis] - points[i - 1][axis]) >= 0)))
+                seg = ["L", a, b];
         }
-    }
-    const vertexRadii = new WeakMap();
-    // Approximate coincidence must choose one geometric representative in a
-    // stable order. Operand visitation order otherwise changes which curve's
-    // controls survive a merge and, with them, the incident tangent ordering.
+        return { ...edge, seg };
+    });
+}
+function findVertices(edges, inputCount, eps) {
+    // Splitting has already consolidated every shared event. A second spatial
+    // snap would move unrelated endpoints together after their curves were
+    // intersected, introducing crossings that the graph does not represent.
+    // Only exact coordinate identity is pooled here.
     edges = edges
         .map((edge) => ({ edge, key: JSON.stringify(edge.seg) }))
         .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
         .map(({ edge }) => edge);
-    const vertexTree = new QuadTree(boundingBox, POINT_TREE_DEPTH);
     const newVertices = [];
+    const coordinates = new Map();
     function getVertex(point) {
-        const radius = pointRadius(point);
-        const box = boundingBoxAroundPoint(point, radius);
-        const existingVertices = vertexTree.find(box);
-        let closest;
-        let distance = radius;
-        for (const vertex of existingVertices) {
-            const d = Math.hypot(vertex.point[0] - point[0], vertex.point[1] - point[1]);
-            if (d === 0 || d < Math.min(distance, vertexRadii.get(vertex))) {
-                closest = vertex;
-                distance = d;
-            }
+        let column = coordinates.get(point[0]);
+        if (!column)
+            coordinates.set(point[0], (column = new Map()));
+        let vertex = column.get(point[1]);
+        if (!vertex) {
+            vertex = { point, outgoingEdges: [] };
+            column.set(point[1], vertex);
+            newVertices.push(vertex);
         }
-        if (closest) {
-            vertexRadii.set(closest, Math.min(vertexRadii.get(closest), radius));
-            return closest;
-        }
-        const vertex = { point, outgoingEdges: [] };
-        // Store a point, not another tolerance box (which doubled the radius).
-        vertexTree.insert(boundingBoxAroundPoint(point, 0), vertex);
-        vertexRadii.set(vertex, radius);
-        newVertices.push(vertex);
         return vertex;
     }
-    // Stable representatives, independent of operand and edge visitation order.
-    for (const point of inputPoints
-        .slice()
-        .sort((a, b) => a[0] - b[0] || a[1] - b[1]))
-        getVertex(point);
-    const vertexForPoint = new WeakMap();
-    const points = edges
-        .flatMap(({ seg }) => [getStartPoint(seg), getEndPoint(seg)])
-        .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    for (const point of points)
-        vertexForPoint.set(point, getVertex(point));
-    const getVertexId = createObjectCounter();
-    const vertexPairIdToEdges = new Map();
-    function getVertexPairEdges(startId, endId) {
-        return vertexPairIdToEdges.get(startId)?.get(endId);
-    }
-    function ensureVertexPairEdges(startId, endId) {
-        let inner = vertexPairIdToEdges.get(startId);
-        if (!inner) {
-            inner = new Map();
-            vertexPairIdToEdges.set(startId, inner);
-        }
-        let edges = inner.get(endId);
-        if (!edges) {
-            edges = [];
-            inner.set(endId, edges);
-        }
-        return edges;
-    }
+    // Parallel edges between the same vertices can follow different curves.
+    const byEndpoints = new Map();
     const newEdges = edges.flatMap((edge) => {
         const startPoint = getStartPoint(edge.seg);
         const endPoint = getEndPoint(edge.seg);
-        const pointTolerance = Math.min(pointRadius(startPoint), pointRadius(endPoint));
-        // discard zero-length segments before creating vertices
-        if (vectorsEqual(startPoint, endPoint, pointTolerance)) {
-            switch (edge.seg[0]) {
-                case "L":
-                    return [];
-                case "C":
-                    if (vectorsEqual(edge.seg[1], edge.seg[2], eps.point) &&
-                        vectorsEqual(edge.seg[3], edge.seg[4], eps.point)) {
-                        return [];
-                    }
-                    break;
-                case "Q":
-                    if (vectorsEqual(edge.seg[1], edge.seg[2], eps.point)) {
-                        return [];
-                    }
-                    break;
-                case "A":
-                    // SVG omits an arc whose endpoints coincide, regardless
-                    // of the large-arc and sweep flags.
-                    return [];
+        // Remove only exact point segments. A nontrivial Bezier with coincident
+        // endpoints can enclose a region and must remain in the arrangement.
+        if (isPointSegment(edge.seg))
+            return [];
+        const startVertex = getVertex(startPoint);
+        const endVertex = getVertex(endPoint);
+        // Share the exact endpoint object with every incident edge.
+        const seg = withEndpoints(edge.seg, startVertex.point, endVertex.point);
+        let byEnd = byEndpoints.get(startVertex);
+        if (!byEnd)
+            byEndpoints.set(startVertex, (byEnd = new Map()));
+        let forward = byEnd.get(endVertex);
+        if (!forward)
+            byEnd.set(endVertex, (forward = []));
+        let shared = forward.find((other) => segmentsEqual(other.seg, seg, eps.point));
+        if (!shared) {
+            const backward = byEndpoints.get(endVertex)?.get(startVertex);
+            if (backward?.length) {
+                const reversed = reversePathSegment(seg);
+                shared =
+                    backward.find((other) => segmentsEqual(other.seg, reversed, eps.point))?.twin ?? undefined;
             }
         }
-        const startVertex = vertexForPoint.get(startPoint);
-        const endVertex = vertexForPoint.get(endPoint);
-        // SVG output joins segments at a single vertex. Prefer the original
-        // incoming endpoint, then share that point with every incident edge.
-        // This also makes signed area translation invariant for tiny faces.
-        const seg = edge.seg.slice();
-        seg[1] = startVertex.point;
-        seg[seg.length - 1] = endVertex.point;
-        edge = { ...edge, seg, boundingBox: pathSegmentBoundingBox(seg) };
-        const startId = getVertexId(startVertex);
-        const endId = getVertexId(endVertex);
-        const existingEdges = getVertexPairEdges(startId, endId);
-        if (existingEdges) {
-            const existingEdge = existingEdges.find((other) => segmentsEqual(other[0].seg, edge.seg, eps.point));
-            if (existingEdge) {
-                // A shared edge traversed the same way round. The joining path
-                // runs along the forward half-edge and against the backward
-                // one, matching how a fresh edge pair is built below. Only the
-                // joining path's own slots are touched; the slots belonging to
-                // paths already on this edge keep their own orientation.
-                addWinding(existingEdge, edge.parents, false);
-                orBooleansInto(existingEdge[1].parents, edge.parents);
-                orBooleansInto(existingEdge[2].parents, edge.parents);
-                return [];
-            }
+        // Count each traversal in its own direction. Opposite traversals cancel.
+        if (shared) {
+            shared.windings[edge.input]++;
+            shared.twin.windings[edge.input]--;
+            return [];
         }
-        const existingEdgesInv = getVertexPairEdges(endId, startId);
-        if (existingEdgesInv) {
-            const reversedSeg = reversePathSegment(edge.seg);
-            const existingEdge = existingEdgesInv.find((other) => segmentsEqual(other[0].seg, reversedSeg, eps.point));
-            if (existingEdge) {
-                // A shared edge traversed the opposite way round: the joining
-                // path runs along the backward half-edge and against the
-                // forward one.
-                addWinding(existingEdge, edge.parents, true);
-                orBooleansInto(existingEdge[1].parents, edge.parents);
-                orBooleansInto(existingEdge[2].parents, edge.parents);
-                return [];
-            }
-        }
+        const windings = new Array(inputCount).fill(0);
+        const reverseWindings = windings.slice();
+        windings[edge.input] = 1;
+        reverseWindings[edge.input] = -1;
         const fwdEdge = {
-            ...edge,
-            parents: edge.parents.slice(),
+            seg,
             incidentVertices: [startVertex, endVertex],
             directionFlag: false,
-            windings: edge.parents.map((p) => (p ? 1 : 0)),
+            windings,
             twin: null,
         };
         const bwdEdge = {
-            ...edge,
-            parents: edge.parents.slice(),
+            seg,
             incidentVertices: [endVertex, startVertex],
             directionFlag: true,
-            // Negated: on the backward half-edge the originating path runs
-            // against its own orientation.
-            windings: edge.parents.map((p) => (p ? -1 : 0)),
+            windings: reverseWindings,
             twin: fwdEdge,
         };
         fwdEdge.twin = bwdEdge;
         startVertex.outgoingEdges.push(fwdEdge);
         endVertex.outgoingEdges.push(bwdEdge);
-        ensureVertexPairEdges(startId, endId).push([edge, fwdEdge, bwdEdge]);
+        forward.push(fwdEdge);
         return [fwdEdge, bwdEdge];
     });
-    /*
-     Opposite traversals by one input cancel rather than making the second
-     traversal disappear while the first remains. Keep parent membership in
-     step with the accumulated signed winding, then remove edges which no
-     input contributes to at all before they can create zero-winding faces.
-    */
-    for (const edge of newEdges) {
-        for (let i = 0; i < edge.parents.length; i++) {
-            edge.parents[i] = edge.windings[i] !== 0;
-        }
-    }
     const contributesToBoundary = (edge) => edge.windings.some((winding) => winding !== 0);
     const keptEdges = newEdges.filter(contributesToBoundary);
     for (const vertex of newVertices) {
@@ -3032,40 +2840,24 @@ function findVertices(edges, boundingBox, eps, inputPoints) {
         vertices: newVertices.filter((vertex) => vertex.outgoingEdges.length),
     };
 }
-function getOrder(vertex) {
-    return vertex.outgoingEdges.length;
-}
 function computeMinor({ vertices }) {
     const newEdges = [];
     const newVertices = [];
-    let nextEdgeId = 0;
     const toMinorVertex = memoizeWeak((_majorVertex) => {
         const minorVertex = { outgoingEdges: [] };
         newVertices.push(minorVertex);
         return minorVertex;
     });
-    const getEdgeId = createObjectCounter();
-    const idToEdge = new Map();
-    function getEdgeById(startId, endId) {
-        return idToEdge.get(startId)?.get(endId);
-    }
-    function setEdgeById(startId, endId, edge) {
-        let inner = idToEdge.get(startId);
-        if (!inner) {
-            inner = new Map();
-            idToEdge.set(startId, inner);
-        }
-        inner.set(endId, edge);
-    }
+    const chainsByStart = new Map();
     const visited = new WeakSet();
     // A degree-two vertex can disappear only when traversal across it keeps
     // the same signed winding for every input. Segment storage direction is
     // independent: store every minor segment in its actual traversal direction.
     const isChainVertex = (vertex) => {
-        if (getOrder(vertex) !== 2)
+        if (vertex.outgoingEdges.length !== 2)
             return false;
         const [a, b] = vertex.outgoingEdges;
-        return numberArraysEqual(a.windings, b.windings.map((w) => -w));
+        return a.windings.every((w, i) => w === -b.windings[i]);
     };
     const orientedSegment = (edge) => edge.directionFlag ? reversePathSegment(edge.seg) : edge.seg;
     const nextEdge = (edge) => {
@@ -3088,20 +2880,16 @@ function computeMinor({ vertices }) {
                 edge = nextEdge(edge);
             }
             const endVertex = toMinorVertex(edge.incidentVertices[1]);
-            const twin = getEdgeById(getEdgeId(edge.twin), getEdgeId(startEdge.twin)) ??
-                null;
+            const twin = chainsByStart.get(edge.twin) ?? null;
             const newEdge = {
                 segments,
-                parents: startEdge.parents,
                 incidentVertices: [startVertex, endVertex],
-                directionFlag: false,
                 windings: startEdge.windings,
                 twin,
-                id: nextEdgeId++,
             };
             if (twin)
                 twin.twin = newEdge;
-            setEdgeById(getEdgeId(startEdge), getEdgeId(edge), newEdge);
+            chainsByStart.set(startEdge, newEdge);
             startVertex.outgoingEdges.push(newEdge);
             newEdges.push(newEdge);
         }
@@ -3113,8 +2901,6 @@ function computeMinor({ vertices }) {
         let edge = vertex.outgoingEdges[0];
         const cycle = {
             segments: [],
-            parents: edge.parents,
-            directionFlag: false,
             windings: edge.windings,
         };
         do {
@@ -3138,20 +2924,45 @@ function removeDanglingEdges(graph, pathCount) {
             if (vertexToLevel.has(vertex)) {
                 return vertexToLevel.get(vertex);
             }
-            vertexToLevel.set(vertex, level);
-            let minLevel = Infinity;
-            for (const edge of vertex.outgoingEdges) {
-                if (edge.parents[parentIndex] && edge !== incomingEdge) {
-                    minLevel = Math.min(minLevel, visit(edge.incidentVertices[1], edge.twin, level + 1));
+            const frame = (vertex, incomingEdge, level) => {
+                vertexToLevel.set(vertex, level);
+                return {
+                    vertex,
+                    incomingEdge,
+                    level,
+                    index: 0,
+                    minLevel: Infinity,
+                };
+            };
+            // Explicit DFS frames preserve the recursive return value and edge
+            // order without making the call stack proportional to the drawing.
+            const stack = [frame(vertex, incomingEdge, level)];
+            for (;;) {
+                const current = stack[stack.length - 1];
+                if (current.index === current.vertex.outgoingEdges.length) {
+                    if (current.minLevel <= current.level)
+                        keptVertices.add(current.vertex);
+                    stack.pop();
+                    if (!stack.length)
+                        return current.minLevel;
+                    const parent = stack[stack.length - 1];
+                    parent.minLevel = Math.min(parent.minLevel, current.minLevel);
+                    continue;
                 }
+                const edge = current.vertex.outgoingEdges[current.index++];
+                if (!edge.windings[parentIndex] ||
+                    edge === current.incomingEdge)
+                    continue;
+                const next = edge.incidentVertices[1];
+                const known = vertexToLevel.get(next);
+                if (known !== undefined)
+                    current.minLevel = Math.min(current.minLevel, known);
+                else
+                    stack.push(frame(next, edge.twin, current.level + 1));
             }
-            if (minLevel <= level) {
-                keptVertices.add(vertex);
-            }
-            return minLevel;
         }
         for (const edge of graph.edges) {
-            if (edge.parents[parentIndex]) {
+            if (edge.windings[parentIndex]) {
                 visit(edge.incidentVertices[0], null, 0);
             }
         }
@@ -3166,7 +2977,7 @@ function removeDanglingEdges(graph, pathCount) {
     }
     function keepEdge(edge) {
         for (let i = 0; i < pathCount; i++) {
-            if (edge.parents[i] &&
+            if (edge.windings[i] &&
                 keptVerticesPerPath[i].has(edge.incidentVertices[0]) &&
                 keptVerticesPerPath[i].has(edge.incidentVertices[1])) {
                 return true;
@@ -3188,8 +2999,8 @@ function removeDanglingEdges(graph, pathCount) {
 */
 const getIncidenceSpeed = (() => {
     const tangent = createVector();
-    return function getIncidenceSpeed({ directionFlag, segments, }) {
-        pathSegmentTangentAtInto(segments[0], directionFlag ? 1 : 0, tangent);
+    return function getIncidenceSpeed({ segments }) {
+        pathSegmentTangentAtInto(segments[0], 0, tangent);
         return Math.hypot(tangent[0], tangent[1]);
     };
 })();
@@ -3197,48 +3008,29 @@ const getIncidenceAngle = (() => {
     const p0 = createVector();
     const pNext = createVector();
     const tangent = createVector();
-    /*
-     `offsetDistance` breaks ties between edges that leave the vertex at the
-     same angle, by measuring the tangent a little way along the curve instead
-     of exactly at the vertex.
-
-     It is a distance, not a parameter step, and every edge at a vertex is
-     given the same one. Stepping by a fixed *parameter* cannot separate two
-     curves that are parametrized over the same angular span: two circles
-     meeting at an internal tangency are both drawn as quarter arcs, so a step
-     of EPS.param turns both tangents by exactly pi/2 * EPS.param no matter how
-     large the circles are, and the tie survives. Stepping by a fixed arc
-     length instead turns each by that length over its own radius, which is
-     precisely the curvature difference that distinguishes them.
-    */
+    // Sample a tangent a short distance along each incident curve to measure
+    // how its direction changes. Equal distances distinguish tangent circles
+    // of different radii even when equal parameter steps turn by equal angles.
     return function getIncidenceAngle(edge, offsetDistance = 0) {
-        const { directionFlag, segments } = edge;
-        const seg = segments[0]; // TODO: explain in comment why this is always the incident one in both fwd and bwd
-        const tEnd = directionFlag ? 1 : 0;
-        let t0 = tEnd;
+        const { segments } = edge;
+        const seg = segments[0];
+        let t0 = 0;
         if (offsetDistance > 0) {
             const speed = getIncidenceSpeed(edge);
             // Cap the step so a slow parametrization cannot walk out of the
             // segment and pick up an angle from somewhere else entirely.
-            const dt = speed > 0 ? Math.min(1, offsetDistance / speed) : EPS.param;
-            t0 = directionFlag ? 1 - dt : dt;
+            t0 = speed > 0 ? Math.min(1, offsetDistance / speed) : EPS.param;
         }
         // First attempt: analytical tangent
         pathSegmentTangentAtInto(seg, t0, tangent);
-        if (directionFlag) {
-            tangent[0] = -tangent[0];
-            tangent[1] = -tangent[1];
-        }
         if (tangent[0] !== 0 || tangent[1] !== 0) {
             return Math.atan2(tangent[1], tangent[0]);
         }
         // At a stationary Bezier endpoint, the first distinct control point
         // gives the first nonzero derivative's direction. A chord fallback
         // loses this direction entirely for a closed cubic.
-        if (t0 === tEnd && (seg[0] === "C" || seg[0] === "Q")) {
+        if (t0 === 0 && (seg[0] === "C" || seg[0] === "Q")) {
             const points = seg.slice(1);
-            if (directionFlag)
-                points.reverse();
             for (const point of points.slice(1)) {
                 const dx = point[0] - points[0][0], dy = point[1] - points[0][1];
                 if (dx !== 0 || dy !== 0)
@@ -3248,14 +3040,12 @@ const getIncidenceAngle = (() => {
         samplePathSegmentAtInto(seg, t0, p0);
         let dt = EPS.param;
         for (;;) {
-            const tNext = directionFlag
-                ? Math.max(0, t0 - dt)
-                : Math.min(1, t0 + dt);
+            const tNext = Math.min(1, t0 + dt);
             samplePathSegmentAtInto(seg, tNext, pNext);
             const dx = pNext[0] - p0[0], dy = pNext[1] - p0[1];
             if (dx !== 0 || dy !== 0)
                 return Math.atan2(dy, dx);
-            if (tNext === (directionFlag ? 0 : 1))
+            if (tNext === 1)
                 return 0;
             dt *= 2;
         }
@@ -3265,16 +3055,12 @@ const getIncidenceAngle = (() => {
 // The first differing control point then determines which curve departs to
 // the left. This also resolves third-order contacts that tangent sampling
 // rounds to a tie. A purely tangential difference needs reparametrization;
-// leave that case to the general tangent/curvature comparison below.
+// return zero so the caller can compare curvature at equal arc length.
 function compareBezierDeparture(a, b) {
     const sa = a.segments[0], sb = b.segments[0];
     if (sa[0] === "A" || sa[0] !== sb[0])
         return 0;
     const pa = sa.slice(1), pb = sb.slice(1);
-    if (a.directionFlag)
-        pa.reverse();
-    if (b.directionFlag)
-        pb.reverse();
     if (pa[0][0] !== pb[0][0] || pa[0][1] !== pb[0][1])
         return 0;
     let tangent;
@@ -3296,8 +3082,6 @@ function bezierCurvature(edge) {
     if (seg[0] !== "C" && seg[0] !== "Q")
         return undefined;
     const p = seg.slice(1);
-    if (edge.directionFlag)
-        p.reverse();
     const n = p.length - 1;
     const d = p
         .slice(1)
@@ -3333,21 +3117,54 @@ function bezierCurvature(edge) {
         (speed2 * speed);
     return { curvature, derivative, curvatureError, derivativeError };
 }
+// Starting the cyclic order in an empty sector keeps nearly equal tangents
+// together even when atan2 places them on opposite sides of its branch cut.
+function angularCut(angles) {
+    angles.sort((a, b) => a - b);
+    let largestGap = -1, cut = 0;
+    for (let i = 0; i < angles.length; i++) {
+        const next = i + 1 < angles.length ? angles[i + 1] : angles[0] + TAU;
+        if (next - angles[i] > largestGap) {
+            largestGap = next - angles[i];
+            cut = (angles[i] + next) / 2;
+        }
+    }
+    return cut;
+}
+function compareDepartures(a, b) {
+    const tolerance = Math.max(ANGLE_MIN_DIFF, Math.abs(a.turn), Math.abs(b.turn));
+    const diff = a.angle - b.angle;
+    // Straight departures have no curvature to break a tolerance
+    // tie. Compare their actual orientation, including directions
+    // whose atan2 values round to the same number.
+    const sa = a.edge.segments[0], sb = b.edge.segments[0];
+    if (sa[0] === "L" && sb[0] === "L" && Math.abs(diff) < Math.PI) {
+        const turn = orientation(sa[1], sa[2], sb[2]);
+        if (turn)
+            return -turn;
+        return diff;
+    }
+    if (Math.abs(diff) > tolerance)
+        return diff;
+    const exact = compareBezierDeparture(a.edge, b.edge);
+    if (exact)
+        return exact;
+    const ca = a.curvature, cb = b.curvature;
+    if (ca && cb) {
+        const curvature = ca.curvature - cb.curvature;
+        if (Math.abs(curvature) > ca.curvatureError + cb.curvatureError)
+            return curvature;
+        const derivative = ca.derivative - cb.derivative;
+        if (Math.abs(derivative) > ca.derivativeError + cb.derivativeError)
+            return derivative;
+    }
+    return a.turn - b.turn;
+}
 function sortOutgoingEdgesByAngle({ vertices }) {
-    // TODO: this will hardly be a bottleneck, but profile whether memoization
-    //  actually helps and maybe use a simpler function that's monotonic
-    //  in angle.
     for (const vertex of vertices) {
-        if (getOrder(vertex) > 2) {
-            const angleCache = new WeakMap();
-            /*
-             The tie-break step has to be one distance shared by every edge at
-             this vertex, otherwise each edge would be sampled somewhere
-             different along its own curve and the comparison would be
-             meaningless. Deriving it from the slowest parametrization keeps
-             the step at EPS.param for that edge — the size the tie-break has
-             always used — and shrinks it proportionally for the rest.
-            */
+        if (vertex.outgoingEdges.length > 2) {
+            // Compare all tangents at the same distance from the vertex.
+            // The slowest edge sets that distance so the parameter step stays local.
             let minSpeed = Infinity;
             for (const edge of vertex.outgoingEdges) {
                 const speed = getIncidenceSpeed(edge);
@@ -3357,82 +3174,19 @@ function sortOutgoingEdgesByAngle({ vertices }) {
             const tieBreakDistance = Number.isFinite(minSpeed)
                 ? EPS.param * minSpeed
                 : EPS.param;
-            /*
-             Two keys per edge: the direction it leaves in, and how far it has
-             turned by the time it has gone `tieBreakDistance` along itself.
-             The turn is the curvature, and it is what orders edges that leave
-             in the same direction.
-
-             The turn is compared on its own rather than as part of the
-             offset angle, because the two share whatever error the direction
-             carries and subtracting cancels it. Where a tangency cannot be
-             located exactly — the contact between a circle and the cubic that
-             approximates it can only be pinned to about 1e-7 along the curve —
-             the directions of the two curves at the vertex differ by around
-             6e-10 while their curvatures differ by only 5e-11. Comparing
-             offset angles lets that 6e-10 decide, and it has no geometric
-             meaning: it orders the pair backwards, and the faces traced from
-             it come out wrong.
-            */
-            const turnCache = new WeakMap();
-            const curvatureCache = new WeakMap();
-            for (const edge of vertex.outgoingEdges) {
-                curvatureCache.set(edge, bezierCurvature(edge));
-                const primary = getIncidenceAngle(edge);
-                angleCache.set(edge, primary);
-                turnCache.set(edge, normalizeAngle(getIncidenceAngle(edge, tieBreakDistance) - primary));
-            }
-            // Put the angular branch cut in the largest empty sector. atan2
-            // spells the same leftward tangent as both -pi and +pi; leaving
-            // that seam through a tangent group reverses the cyclic order.
-            const angles = vertex.outgoingEdges
-                .map((edge) => angleCache.get(edge))
-                .sort((a, b) => a - b);
-            let largestGap = -1, cut = 0;
-            for (let i = 0; i < angles.length; i++) {
-                const next = i + 1 < angles.length
-                    ? angles[i + 1]
-                    : angles[0] + TAU_ANGLE;
-                if (next - angles[i] > largestGap) {
-                    largestGap = next - angles[i];
-                    cut = (angles[i] + next) / 2;
-                }
-            }
-            for (const edge of vertex.outgoingEdges) {
-                angleCache.set(edge, (((angleCache.get(edge) - cut) % TAU_ANGLE) + TAU_ANGLE) %
-                    TAU_ANGLE);
-            }
-            vertex.outgoingEdges.sort((a, b) => {
-                const turnA = turnCache.get(a);
-                const turnB = turnCache.get(b);
-                /*
-                 Directions count as the same when they differ by less than
-                 either edge turns over that step: below that the measurement
-                 cannot tell a genuine corner from the error in placing the
-                 vertex, and curvature is the better discriminator. Straight
-                 edges turn by nothing, so ANGLE_MIN_DIFF floors it and they
-                 are ordered by direction as before.
-                */
-                const tolerance = Math.max(ANGLE_MIN_DIFF, Math.abs(turnA), Math.abs(turnB));
-                const diff = angleCache.get(a) - angleCache.get(b);
-                if (Math.abs(diff) > tolerance)
-                    return diff;
-                const exact = compareBezierDeparture(a, b);
-                if (exact)
-                    return exact;
-                const ca = curvatureCache.get(a), cb = curvatureCache.get(b);
-                if (ca && cb) {
-                    const curvature = ca.curvature - cb.curvature;
-                    if (Math.abs(curvature) >
-                        ca.curvatureError + cb.curvatureError)
-                        return curvature;
-                    const derivative = ca.derivative - cb.derivative;
-                    if (Math.abs(derivative) >
-                        ca.derivativeError + cb.derivativeError)
-                        return derivative;
-                }
-                return turnA - turnB;
+            const departures = vertex.outgoingEdges.map((edge) => {
+                const angle = getIncidenceAngle(edge);
+                // Subtract the endpoint angle to cancel the angular error shared
+                // by both samples when an intersection is only approximately located.
+                const turn = normalizeAngle(getIncidenceAngle(edge, tieBreakDistance) - angle);
+                return { edge, angle, turn, curvature: bezierCurvature(edge) };
             });
+            const cut = angularCut(departures.map((d) => d.angle));
+            for (const d of departures)
+                d.angle = (((d.angle - cut) % TAU) + TAU) % TAU;
+            vertex.outgoingEdges = departures
+                .sort(compareDepartures)
+                .map((d) => d.edge);
         }
         for (let i = 0; i < vertex.outgoingEdges.length; i++) {
             vertex.outgoingEdges[i].indexInVertex = i;
@@ -3440,7 +3194,7 @@ function sortOutgoingEdgesByAngle({ vertices }) {
     }
 }
 function normalizeAngle(angle) {
-    const wrapped = (((angle + Math.PI) % TAU_ANGLE) + TAU_ANGLE) % TAU_ANGLE;
+    const wrapped = (((angle + Math.PI) % TAU) + TAU) % TAU;
     return wrapped - Math.PI;
 }
 function getNextEdge(edge) {
@@ -3464,9 +3218,8 @@ function lineSegmentIntersectsHorizontalRay(a, b, point) {
     const x = linMap(point[1], a[1], b[1], a[0], b[0]);
     return x >= point[0];
 }
-// Face orientation must describe the curves, not the polygon used to find an
-// interior point. Integrate about a local origin to avoid cancellation from a
-// large coordinate offset, and compensate the sum across segment boundaries.
+// The sign of the curve integral distinguishes the exterior face. A local
+// origin and compensated summation preserve small areas at large offsets.
 const faceSignedArea = memoizeWeak((face) => {
     const origin = getStartPoint(face.incidentEdges[0].segments[0]);
     let total = 0, correction = 0;
@@ -3494,9 +3247,8 @@ function computeDual({ edges, cycles }) {
             const twin = minorToDualEdge.get(edge.twin) ?? null;
             const newEdge = {
                 segments: edge.segments,
-                parents: edge.parents,
                 incidentVertex: face,
-                directionFlag: edge.directionFlag,
+                directionFlag: false,
                 windings: edge.windings,
                 twin,
             };
@@ -3516,9 +3268,8 @@ function computeDual({ edges, cycles }) {
         };
         const innerHalfEdge = {
             segments: cycle.segments,
-            parents: cycle.parents,
             incidentVertex: innerFace,
-            directionFlag: cycle.directionFlag,
+            directionFlag: false,
             windings: cycle.windings,
             twin: null,
         };
@@ -3528,9 +3279,8 @@ function computeDual({ edges, cycles }) {
         };
         const outerHalfEdge = {
             segments: [...cycle.segments].reverse(),
-            parents: cycle.parents,
             incidentVertex: outerFace,
-            directionFlag: !cycle.directionFlag,
+            directionFlag: true,
             windings: cycle.windings.map((w) => -w),
             twin: innerHalfEdge,
         };
@@ -3549,12 +3299,21 @@ function computeDual({ edges, cycles }) {
             continue;
         const componentVertices = [];
         const componentEdges = [];
-        const visit = (vertex) => {
+        const enter = (vertex) => {
             if (!visitedVertices.has(vertex)) {
                 componentVertices.push(vertex);
             }
             visitedVertices.add(vertex);
-            for (const edge of vertex.incidentEdges) {
+            return { vertex, index: 0 };
+        };
+        const stack = [enter(vertex)];
+        while (stack.length) {
+            const current = stack[stack.length - 1];
+            if (current.index === current.vertex.incidentEdges.length) {
+                stack.pop();
+            }
+            else {
+                const edge = current.vertex.incidentEdges[current.index++];
                 if (visitedEdges.has(edge)) {
                     continue;
                 }
@@ -3562,27 +3321,14 @@ function computeDual({ edges, cycles }) {
                 componentEdges.push(edge, twin);
                 visitedEdges.add(edge);
                 visitedEdges.add(twin);
-                visit(twin.incidentVertex);
-            }
-        };
-        visit(vertex);
-        if (DEV_ASSERTS) {
-            // A connected planar arrangement has V - E + F = 2, including
-            // its outer face. A wrong rotation at a tangency can keep one
-            // positive-area face while joining unrelated regions together.
-            const primalVertices = new Set();
-            for (const edge of componentEdges) {
-                const first = edge.segments[0];
-                primalVertices.add(edge.directionFlag
-                    ? getEndPoint(first)
-                    : getStartPoint(first));
+                stack.push(enter(twin.incidentVertex));
             }
         }
         const outerFace = componentVertices.find(isOuterFace);
         components.push({
             vertices: componentVertices,
             edges: componentEdges,
-            outerFace,
+            outerFace: outerFace,
         });
     }
     return components;
@@ -3664,7 +3410,8 @@ function boundingBoxArea({ top, right, bottom, left }) {
     return (right - left) * (bottom - top);
 }
 function findContainingFace(component, testedPoint, eps) {
-    // TODO: Intersection counting will fail if a curve touches the horizontal line but doesn't go through.
+    // A tangency contributes no parity change. A chord approximation near
+    // a horizontal tangent can misclassify that contact as a crossing.
     for (const face of component.vertices) {
         if (face === component.outerFace)
             continue;
@@ -3673,9 +3420,6 @@ function findContainingFace(component, testedPoint, eps) {
         }
         let count = 0;
         for (const { seg, boundingBox } of getFaceIntersectionSegments(face)) {
-            if (!boundingBoxIntersectsHorizontalRay(boundingBox, testedPoint)) {
-                continue;
-            }
             count += pathSegmentHorizontalRayIntersectionCount(seg, testedPoint, eps, boundingBox);
         }
         if (count % 2 === 1)
@@ -3688,69 +3432,56 @@ function computeNestingTree(components, eps) {
         return [];
     }
     let totalBoundingBox = null;
-    const info = components.map((component, index) => {
+    const info = components.map((component) => {
         const boundaryPoint = getComponentBoundaryPoint(component);
         const boundingBox = getComponentBoundingBox(component);
         totalBoundingBox = mergeBoundingBoxes(totalBoundingBox, boundingBox);
         return {
-            index,
-            component,
+            tree: { component, outgoingEdges: new Map() },
             boundaryPoint,
             boundingBox,
             area: boundingBoxArea(boundingBox),
         };
     });
-    const treeByComponent = new WeakMap();
-    for (const component of components) {
-        treeByComponent.set(component, { component, outgoingEdges: new Map() });
-    }
     const componentTree = new QuadTree(totalBoundingBox, POINT_TREE_DEPTH);
     for (const entry of info) {
-        componentTree.insert(entry.boundingBox, entry.index);
+        componentTree.insert(entry.boundingBox, entry);
     }
     const roots = [];
     for (const entry of info) {
         const point = entry.boundaryPoint;
         const queryBox = boundingBoxAroundPoint(point, eps.point);
-        const candidateIds = componentTree.find(queryBox);
-        let bestParent = null;
-        let bestFace = null;
-        for (const candidateId of candidateIds) {
-            if (candidateId === entry.index)
+        let best;
+        for (const candidate of componentTree.find(queryBox)) {
+            if (candidate === entry)
                 continue;
-            const candidate = info[candidateId];
             if (!boundingBoxContainsPoint(candidate.boundingBox, point, eps)) {
                 continue;
             }
-            // One interior sample can lie inside a smaller component (for
-            // example inside a hole). A parent must enclose the child's whole
-            // bounds, not merely that sample, or nesting can become cyclic.
+            // Require the parent’s bounds to enclose the entire child before
+            // using a boundary vertex to identify the containing face.
             const a = candidate.boundingBox, b = entry.boundingBox;
             if (a.left > b.left + eps.point ||
                 a.right < b.right - eps.point ||
                 a.top > b.top + eps.point ||
                 a.bottom < b.bottom - eps.point)
                 continue;
-            const face = findContainingFace(candidate.component, point, eps);
+            const face = findContainingFace(candidate.tree.component, point, eps);
             if (!face)
                 continue;
-            if (!bestParent || candidate.area < bestParent.area) {
-                bestParent = candidate;
-                bestFace = face;
-            }
+            if (!best || candidate.area < best.parent.area)
+                best = { parent: candidate, face };
         }
-        const tree = treeByComponent.get(entry.component);
-        if (!bestParent || !bestFace) {
-            roots.push(tree);
+        if (!best) {
+            roots.push(entry.tree);
             continue;
         }
-        const parentTree = treeByComponent.get(bestParent.component);
-        if (parentTree.outgoingEdges.has(bestFace)) {
-            parentTree.outgoingEdges.get(bestFace).push(tree);
-        }
-        else {
-            parentTree.outgoingEdges.set(bestFace, [tree]);
-        }
+        const children = best.parent.tree.outgoingEdges;
+        const siblings = children.get(best.face);
+        if (siblings)
+            siblings.push(entry.tree);
+        else
+            children.set(best.face, [entry.tree]);
     }
     return roots;
 }
@@ -3763,51 +3494,65 @@ function getFlag(count, fillRule) {
     }
 }
 function flagFaces(nestingTrees, fillRules) {
-    const pathCount = fillRules.length;
-    function visitTree(tree, runningCounts) {
-        const visitedFaces = new WeakSet();
-        function visitFace(face, runningCounts) {
-            if (visitedFaces.has(face))
-                return;
-            visitedFaces.add(face);
-            face.flags = runningCounts.map((count, i) => getFlag(count, fillRules[i]));
-            for (const edge of face.incidentEdges) {
-                const twin = edge.twin;
-                const nextCounts = runningCounts.slice();
-                for (let i = 0; i < pathCount; i++) {
-                    nextCounts[i] += edge.windings[i];
-                }
-                visitFace(twin.incidentVertex, nextCounts);
-            }
-            if (tree.outgoingEdges.has(face)) {
-                const subtrees = tree.outgoingEdges.get(face);
-                for (const subtree of subtrees) {
-                    visitTree(subtree, runningCounts);
-                }
-            }
-        }
-        visitFace(tree.component.outerFace, runningCounts);
+    const stack = [];
+    const visited = new WeakSet();
+    for (let i = nestingTrees.length - 1; i >= 0; i--) {
+        const tree = nestingTrees[i];
+        stack.push({
+            tree,
+            face: tree.component.outerFace,
+            counts: fillRules.map(() => 0),
+        });
     }
-    for (const tree of nestingTrees) {
-        visitTree(tree, new Array(pathCount).fill(0));
+    while (stack.length) {
+        const { tree, face, counts } = stack.pop();
+        if (visited.has(face))
+            continue;
+        visited.add(face);
+        face.flags = counts.map((count, i) => getFlag(count, fillRules[i]));
+        // LIFO scheduling preserves the original face-first depth-first walk:
+        // adjacent faces are visited before nested components inherit counts.
+        const children = tree.outgoingEdges.get(face) ?? [];
+        for (let i = children.length - 1; i >= 0; i--) {
+            const child = children[i];
+            stack.push({
+                tree: child,
+                face: child.component.outerFace,
+                counts,
+            });
+        }
+        for (let i = face.incidentEdges.length - 1; i >= 0; i--) {
+            const edge = face.incidentEdges[i];
+            stack.push({
+                tree,
+                face: edge.twin.incidentVertex,
+                counts: counts.map((count, i) => count + edge.windings[i]),
+            });
+        }
+    }
+}
+function* walkNestingTrees(trees) {
+    const stack = [trees[Symbol.iterator]()];
+    while (stack.length) {
+        const next = stack[stack.length - 1].next();
+        if (next.done) {
+            stack.pop();
+            continue;
+        }
+        const tree = next.value;
+        yield tree;
+        // Iterator frames avoid recursion and keep component enumeration order.
+        stack.push((function* () {
+            for (const children of tree.outgoingEdges.values())
+                yield* children;
+        })());
     }
 }
 function* getSelectedFaces(nestingTrees, predicate) {
-    function* visit(tree) {
-        for (const face of tree.component.vertices) {
-            if (predicate(face)) {
+    for (const tree of walkNestingTrees(nestingTrees))
+        for (const face of tree.component.vertices)
+            if (predicate(face))
                 yield face;
-            }
-        }
-        for (const subtrees of tree.outgoingEdges.values()) {
-            for (const subtree of subtrees) {
-                yield* visit(subtree);
-            }
-        }
-    }
-    for (const tree of nestingTrees) {
-        yield* visit(tree);
-    }
 }
 function* walkFaces(faces) {
     function isRemovedEdge(edge) {
@@ -3845,6 +3590,11 @@ function* walkFaces(faces) {
         }
     }
 }
+function appendBoundary(path, face) {
+    for (const edge of face.incidentEdges)
+        for (const seg of edge.segments)
+            path.push(edge.directionFlag ? reversePathSegment(seg) : seg);
+}
 /*
  Enumerates the selected inner faces (the atomic regions of the arrangement) in a
  stable order, returning each face's dual-graph vertex alongside its rendered
@@ -3855,45 +3605,20 @@ function* walkFaces(faces) {
 function enumerateFaces(nestingTrees, predicate) {
     const faces = [];
     const paths = [];
-    function visit(tree) {
+    for (const tree of walkNestingTrees(nestingTrees)) {
         for (const face of tree.component.vertices) {
             if (!predicate(face) || face === tree.component.outerFace) {
                 continue;
             }
             const path = [];
-            for (const edge of face.incidentEdges) {
-                if (edge.directionFlag) {
-                    path.push(...edge.segments.map(reversePathSegment));
-                }
-                else {
-                    path.push(...edge.segments);
-                }
-            }
-            // poke holes in the face
-            if (tree.outgoingEdges.has(face)) {
-                for (const subtree of tree.outgoingEdges.get(face)) {
-                    const { outerFace } = subtree.component;
-                    for (const edge of outerFace.incidentEdges) {
-                        if (edge.directionFlag) {
-                            path.push(...edge.segments.map(reversePathSegment));
-                        }
-                        else {
-                            path.push(...edge.segments);
-                        }
-                    }
-                }
+            appendBoundary(path, face);
+            for (const subtree of tree.outgoingEdges.get(face) ?? []) {
+                const { outerFace } = subtree.component;
+                appendBoundary(path, outerFace);
             }
             faces.push(face);
             paths.push(path);
         }
-        for (const subtrees of tree.outgoingEdges.values()) {
-            for (const subtree of subtrees) {
-                visit(subtree);
-            }
-        }
-    }
-    for (const tree of nestingTrees) {
-        visit(tree);
     }
     return { faces, paths };
 }
@@ -3908,7 +3633,7 @@ function dumpFaces(nestingTrees, predicate) {
  its boundary removed as an internal edge instead of becoming a hole.
 */
 function addNestedOuterFaces(nestingTrees, selected) {
-    function visit(tree) {
+    for (const tree of walkNestingTrees(nestingTrees)) {
         for (const [parentFace, subtrees] of tree.outgoingEdges) {
             if (selected.has(parentFace)) {
                 for (const subtree of subtrees) {
@@ -3916,13 +3641,7 @@ function addNestedOuterFaces(nestingTrees, selected) {
                     selected.add(outerFace);
                 }
             }
-            for (const subtree of subtrees) {
-                visit(subtree);
-            }
         }
-    }
-    for (const tree of nestingTrees) {
-        visit(tree);
     }
 }
 /*
@@ -3939,9 +3658,6 @@ const operationPredicates = {
     [PathBooleanOperation.Division]: (flags) => flags[0],
     [PathBooleanOperation.Fracture]: (flags) => flags.some(Boolean),
 };
-function translateSegment(seg, dx, dy) {
-    return seg.map((value) => Array.isArray(value) ? [value[0] + dx, value[1] + dy] : value);
-}
 function signedPathArea(path) {
     if (!path.length)
         return 0;
@@ -3962,7 +3678,11 @@ function signedPathArea(path) {
 */
 class PathBoolean {
     restore(path) {
-        const restored = path.map((seg) => translateSegment(seg, this.origin[0], this.origin[1]));
+        const translated = path.map((seg) => translateSegment(seg, this.origin[0], this.origin[1]));
+        // Restoring the origin can round distinct controls to one output point.
+        // Remove only exact collapses; coincident endpoints alone do not make
+        // a Bezier loop empty. SVG arcs with coincident endpoints are omitted.
+        const restored = translated.filter((seg) => !isPointSegment(seg));
         if (this.origin[0] !== 0 || this.origin[1] !== 0) {
             // Adding the offset rounds coordinates to the output's precision.
             // For a very thin region that can reverse its signed area. Keep
@@ -3977,7 +3697,7 @@ class PathBoolean {
     constructor(inputs) {
         this.origin = [0, 0];
         const pathCount = inputs.length;
-        const unsplitEdges = inputs.flatMap(({ path }, i) => path.map(segmentToEdge(pathCount, i)));
+        const unsplitEdges = inputs.flatMap(({ path }, i) => path.map((seg) => ({ seg, input: i })));
         /*
          Length-valued tolerances scale with how big the geometry is; see
          epsilonsForExtent. Measured before anything is split, so that every
@@ -4000,41 +3720,25 @@ class PathBoolean {
             for (const edge of unsplitEdges)
                 edge.seg = translateSegment(edge.seg, -this.origin[0], -this.origin[1]);
         }
-        const eps = epsilonsForExtent(inputBoundingBox ? boundingBoxMaxExtent(inputBoundingBox) : 0);
-        /*
-         Rewrite curves that draw a straight line as lines, before anything is
-         measured against anything else, so that from here on a line and a
-         curve drawing the same line are one segment rather than two spellings
-         that never compare equal. It runs after the epsilons because it needs
-         `eps.point`, and safely so: replacing a segment by its chord only ever
-         shrinks the geometry, so the bounding box measured above still bounds
-         it.
-        */
+        const extent = inputBoundingBox
+            ? boundingBoxMaxExtent(inputBoundingBox)
+            : 0;
+        const eps = epsilonsForExtent(extent);
+        // Normalize input joins before intersecting curves. Converting straight
+        // traversals to lines lets coincident pieces share one graph edge.
+        normalizeInputEndpoints(unsplitEdges, eps, extent);
         for (const edge of unsplitEdges) {
             edge.seg = lineariseDegenerateSegment(edge.seg, eps.point);
         }
-        const inputPoints = unsplitEdges.flatMap(({ seg }) => [
-            getEndPoint(seg),
-        ]);
-        splitAtSelfIntersections(unsplitEdges, eps);
-        const { edges: splitEdges, totalBoundingBox } = splitAtIntersections(unsplitEdges, eps);
-        if (!totalBoundingBox) {
-            // input geometry is empty
-            this.nestingTrees = [];
-            return;
-        }
-        const majorGraph = findVertices(splitEdges, totalBoundingBox, eps, inputPoints);
-        // console.log(majorGraphToDot(majorGraph));
+        splitLinearBeziers(unsplitEdges);
+        splitAtSelfIntersections(unsplitEdges);
+        const splitEdges = splitAtIntersections(unsplitEdges, eps);
+        const majorGraph = findVertices(splitEdges, pathCount, eps);
         const minorGraph = computeMinor(majorGraph);
-        // console.log(minorGraphToDot(minorGraph.edges));
-        // console.dir(minorGraph.cycles, { depth: 4 });
         removeDanglingEdges(minorGraph, pathCount);
-        // console.log(minorGraphToDot(minorGraph.edges));
         sortOutgoingEdgesByAngle(minorGraph);
         const dualGraphComponents = computeDual(minorGraph);
-        // console.log(dualGraphToDot(dualGraphComponents));
         const nestingTrees = computeNestingTree(dualGraphComponents, eps);
-        // console.log(nestingTrees.length, nestingTreesToDot(nestingTrees));
         flagFaces(nestingTrees, inputs.map(({ fillRule }) => fillRule));
         this.nestingTrees = nestingTrees;
     }
@@ -4298,10 +4002,8 @@ function* pathFromCommands(commands) {
                 break;
             case "Z":
             case "z":
-                if (!lastPoint)
+                if (!lastPoint || !firstPoint)
                     badSequence();
-                if (!firstPoint)
-                    badSequence(); // TODO: really?
                 yield ["L", lastPoint, firstPoint];
                 lastPoint = firstPoint;
                 lastControlPoint = null;
