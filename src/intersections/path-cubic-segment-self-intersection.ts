@@ -4,10 +4,16 @@
  * SPDX-License-Identifier: MIT
  */
 import { PathCubicSegment } from "../primitives/PathSegment";
+import { orientation } from "../util/orientation";
 
 export function pathCubicSegmentSelfIntersection(
     seg: PathCubicSegment,
 ): [number, number] | null {
+    // A noncollinear cubic has at most one pair of distinct parameters
+    // meeting at an isolated crossing. Closure already supplies that pair.
+    if (seg[1][0] === seg[4][0] && seg[1][1] === seg[4][1]) {
+        return orientation(seg[1], seg[2], seg[3]) === 0 ? null : [0, 1];
+    }
     // P(t) = a*t^3 + b*t^2 + c*t + d. For distinct parameters t,u,
     // P(t)=P(u) gives a*((t+u)^2-tu) + b*(t+u) + c = 0.
     // Form coefficients from successive differences: translating the curve

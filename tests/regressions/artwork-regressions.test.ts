@@ -200,3 +200,13 @@ test("collapsed partition boundaries leave selectable face indices aligned", () 
         );
     });
 });
+
+test("a thin closed cubic has one face and its self-contact is exactly at closure", () => {
+    const source = inputs("closed-cubic-closure");
+    const curve = source[0].path[0];
+    if (curve[0] !== "C") throw new Error("Expected a cubic fixture");
+    expect(lib.pathCubicSegmentSelfIntersection(curve)).toEqual([0, 1]);
+    expect(
+        new lib.PathBoolean(source).get(lib.PathBooleanOperation.Division),
+    ).toHaveLength(1);
+});

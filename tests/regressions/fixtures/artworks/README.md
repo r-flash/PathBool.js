@@ -19,6 +19,7 @@ library output. `original.svg` renders the same input geometry without rounding.
 | `sao-paulo`            | `commons-173486308/00` | distant coordinate frame obscures small curve contacts                                                       |
 | `opposite-departures`  | `commons-95373158/02`  | Straight edges almost half a turn apart were put in the wrong cyclic order.                                  |
 | `collapsed-face`       | `commons-12476625/00`  | Every segment of a selected face collapsed after coordinate restoration, leaving an empty partition.         |
+| `closed-cubic-closure` | `commons-1748611/05`   | Rounded self-intersection parameters split a closed cubic near its exact endpoint and created an extra face. |
 
 ## Jest reproductions
 
