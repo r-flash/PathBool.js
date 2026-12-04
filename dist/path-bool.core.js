@@ -1464,7 +1464,45 @@ function parameterTolerance(seg, eps) {
     return Math.min(eps.param, eps.point / speed);
 }
 
+const bits = new DataView(new ArrayBuffer(8));
+// Represent a finite double exactly as an integer times a power of two.
+function dyadic(value) {
+    if (!Number.isFinite(value))
+        throw new Error("Non-finite orientation coordinate");
+    bits.setFloat64(0, value);
+    const hi = bits.getUint32(0), lo = bits.getUint32(4);
+    const exponent = (hi >>> 20) & 2047;
+    let significand = (BigInt(hi & 0xfffff) << 32n) | BigInt(lo);
+    if (exponent)
+        significand |= 1n << 52n;
+    if (hi >>> 31)
+        significand = -significand;
+    return [significand, exponent ? exponent - 1075 : -1074];
+}
+// Sign of (a - origin) x (b - origin). The fast determinant is accepted only
+// outside its subtraction/product rounding envelope. Ambiguous signs, overflow
+// and underflow fall back to exact arithmetic on the input doubles, so a tiny
+// real angle is never classified as collinear by a scene-sized tolerance.
+function orientation(origin, a, b) {
+    const left = (a[0] - origin[0]) * (b[1] - origin[1]);
+    const right = (a[1] - origin[1]) * (b[0] - origin[0]);
+    const determinant = left - right;
+    const error = 8 * Number.EPSILON * (Math.abs(left) + Math.abs(right));
+    if (Number.isFinite(error) && error > 0 && Math.abs(determinant) > error)
+        return Math.sign(determinant);
+    const values = [...origin, ...a, ...b].map(dyadic);
+    const exponent = Math.min(...values.map(([, e]) => e));
+    const [ox, oy, ax, ay, bx, by] = values.map(([n, e]) => n << BigInt(e - exponent));
+    const exact = (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
+    return exact > 0n ? 1 : exact < 0n ? -1 : 0;
+}
+
 function pathCubicSegmentSelfIntersection(seg) {
+    // A noncollinear cubic has at most one pair of distinct parameters
+    // meeting at an isolated crossing. Closure already supplies that pair.
+    if (seg[1][0] === seg[4][0] && seg[1][1] === seg[4][1]) {
+        return orientation(seg[1], seg[2], seg[3]) === 0 ? null : [0, 1];
+    }
     // P(t) = a*t^3 + b*t^2 + c*t + d. For distinct parameters t,u,
     // P(t)=P(u) gives a*((t+u)^2-tu) + b*(t+u) + c = 0.
     // Form coefficients from successive differences: translating the curve
@@ -1554,39 +1592,6 @@ function circularArcIntersection(a, b, eps) {
             out.push([s, t]);
     }
     return out;
-}
-
-const bits = new DataView(new ArrayBuffer(8));
-// Represent a finite double exactly as an integer times a power of two.
-function dyadic(value) {
-    if (!Number.isFinite(value))
-        throw new Error("Non-finite orientation coordinate");
-    bits.setFloat64(0, value);
-    const hi = bits.getUint32(0), lo = bits.getUint32(4);
-    const exponent = (hi >>> 20) & 2047;
-    let significand = (BigInt(hi & 0xfffff) << 32n) | BigInt(lo);
-    if (exponent)
-        significand |= 1n << 52n;
-    if (hi >>> 31)
-        significand = -significand;
-    return [significand, exponent ? exponent - 1075 : -1074];
-}
-// Sign of (a - origin) x (b - origin). The fast determinant is accepted only
-// outside its subtraction/product rounding envelope. Ambiguous signs, overflow
-// and underflow fall back to exact arithmetic on the input doubles, so a tiny
-// real angle is never classified as collinear by a scene-sized tolerance.
-function orientation(origin, a, b) {
-    const left = (a[0] - origin[0]) * (b[1] - origin[1]);
-    const right = (a[1] - origin[1]) * (b[0] - origin[0]);
-    const determinant = left - right;
-    const error = 8 * Number.EPSILON * (Math.abs(left) + Math.abs(right));
-    if (Number.isFinite(error) && error > 0 && Math.abs(determinant) > error)
-        return Math.sign(determinant);
-    const values = [...origin, ...a, ...b].map(dyadic);
-    const exponent = Math.min(...values.map(([, e]) => e));
-    const [ox, oy, ax, ay, bx, by] = values.map(([n, e]) => n << BigInt(e - exponent));
-    const exact = (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
-    return exact > 0n ? 1 : exact < 0n ? -1 : 0;
 }
 
 /** Isolate roots between derivative extrema; no subdivision contact grouping. */
@@ -3165,11 +3170,11 @@ function angularCut(angles) {
 function compareDepartures(a, b) {
     const tolerance = Math.max(ANGLE_MIN_DIFF, Math.abs(a.turn), Math.abs(b.turn));
     const diff = a.angle - b.angle;
-    // Straight departures have no curvature to break a tolerance
-    // tie. Compare their actual orientation, including directions
-    // whose atan2 values round to the same number.
+    // Use the determinant only to resolve an angular tie. Near a half
+    // turn, rounding the wrapped angles can put their difference on the
+    // other side of pi and reverse an otherwise unambiguous ordering.
     const sa = a.edge.segments[0], sb = b.edge.segments[0];
-    if (sa[0] === "L" && sb[0] === "L" && Math.abs(diff) < Math.PI) {
+    if (sa[0] === "L" && sb[0] === "L" && Math.abs(diff) <= ANGLE_MIN_DIFF) {
         const turn = orientation(sa[1], sa[2], sb[2]);
         if (turn)
             return -turn;
@@ -3629,11 +3634,11 @@ function appendBoundary(path, face) {
 /*
  Enumerates the selected inner faces (the atomic regions of the arrangement) in a
  stable order, returning each face's dual-graph vertex alongside its rendered
- `Path` (with holes poked from nested child components). `dumpFaces` and the
+ `Path` (with holes poked from nested child components). Partition operations and the
  Shape Builder API (`getFaces`/`buildShape`) share this enumeration so a region's
  index reliably maps back to its face vertex.
 */
-function enumerateFaces(nestingTrees, predicate) {
+function enumerateFaces(nestingTrees, predicate, restore) {
     const faces = [];
     const paths = [];
     for (const tree of walkNestingTrees(nestingTrees)) {
@@ -3647,19 +3652,19 @@ function enumerateFaces(nestingTrees, predicate) {
                 const { outerFace } = subtree.component;
                 appendBoundary(path, outerFace);
             }
-            faces.push(face);
-            paths.push(path);
+            const boundary = restore(path);
+            if (boundary.length) {
+                faces.push(face);
+                paths.push(boundary);
+            }
         }
     }
     return { faces, paths };
 }
-function dumpFaces(nestingTrees, predicate) {
-    return enumerateFaces(nestingTrees, predicate).paths;
-}
 /*
  Adds the outer face of each nested child component whose parent face is already
  selected. `walkFaces` then traces those outer faces as holes, mirroring the
- hole-poking `enumerateFaces`/`dumpFaces` perform per face — except here the
+ hole-poking `enumerateFaces` perform per face — except here the
  selected regions are unioned, so a child whose own region is also selected has
  its boundary removed as an internal edge instead of becoming a hole.
 */
@@ -3778,7 +3783,7 @@ class PathBoolean {
         switch (op) {
             case PathBooleanOperation.Division:
             case PathBooleanOperation.Fracture:
-                return dumpFaces(this.nestingTrees, predicate).map((path) => this.restore(path));
+                return enumerateFaces(this.nestingTrees, predicate, (path) => this.restore(path)).paths;
             default: {
                 const selectedFaces = new Set(getSelectedFaces(this.nestingTrees, predicate));
                 return [this.restore([...walkFaces(selectedFaces)])];
@@ -3814,11 +3819,7 @@ class PathBoolean {
     }
     getRegions() {
         if (!this.regions) {
-            const regions = enumerateFaces(this.nestingTrees, (face) => face.flags.some(Boolean));
-            this.regions = {
-                faces: regions.faces,
-                paths: regions.paths.map((path) => this.restore(path)),
-            };
+            this.regions = enumerateFaces(this.nestingTrees, (face) => face.flags.some(Boolean), (path) => this.restore(path));
         }
         return this.regions;
     }
