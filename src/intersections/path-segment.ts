@@ -264,12 +264,12 @@ function refineRoot(
 }
 
 function segmentCoordinateScale(seg: PathSegment): number {
-    return Math.max(
-        ...seg.flatMap((value) =>
-            Array.isArray(value) ? value.map(Math.abs) : [],
-        ),
-        ...(seg[0] === "A" ? [Math.abs(seg[2]), Math.abs(seg[3])] : []),
-    );
+    let scale =
+        seg[0] === "A" ? Math.max(Math.abs(seg[2]), Math.abs(seg[3])) : 0;
+    for (const p of seg)
+        if (Array.isArray(p))
+            scale = Math.max(scale, Math.abs(p[0]), Math.abs(p[1]));
+    return scale;
 }
 
 function rootUncertainty(
@@ -604,6 +604,10 @@ function polynomialHullsOverlap(a: PathSegment, b: PathSegment): boolean {
     const pa = a.slice(1) as Vector[],
         pb = b.slice(1) as Vector[];
     const origin = pa[0];
+    // A shared endpoint already witnesses a hull intersection.
+    for (const p of [pa[0], pa[pa.length - 1]])
+        for (const q of [pb[0], pb[pb.length - 1]])
+            if (p[0] === q[0] && p[1] === q[1]) return true;
     const roundoff =
         32 *
         Number.EPSILON *
@@ -617,16 +621,22 @@ function polynomialHullsOverlap(a: PathSegment, b: PathSegment): boolean {
                 const dx = polygon[j][0] - polygon[i][0],
                     dy = polygon[j][1] - polygon[i][1];
                 if (dx === 0 && dy === 0) continue;
-                const project = (p: Vector) =>
-                    dx * (p[1] - origin[1]) - dy * (p[0] - origin[0]);
-                const va = pa.map(project),
-                    vb = pb.map(project),
-                    error = roundoff * Math.hypot(dx, dy);
-                if (
-                    Math.max(...va) < Math.min(...vb) - error ||
-                    Math.max(...vb) < Math.min(...va) - error
-                )
-                    return false;
+                let minA = Infinity,
+                    maxA = -Infinity,
+                    minB = Infinity,
+                    maxB = -Infinity;
+                for (const p of pa) {
+                    const v = dx * (p[1] - origin[1]) - dy * (p[0] - origin[0]);
+                    minA = Math.min(minA, v);
+                    maxA = Math.max(maxA, v);
+                }
+                for (const p of pb) {
+                    const v = dx * (p[1] - origin[1]) - dy * (p[0] - origin[0]);
+                    minB = Math.min(minB, v);
+                    maxB = Math.max(maxB, v);
+                }
+                const error = roundoff * Math.hypot(dx, dy);
+                if (maxA < minB - error || maxB < minA - error) return false;
             }
     return true;
 }
