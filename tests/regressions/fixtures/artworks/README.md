@@ -18,6 +18,7 @@ library output. `original.svg` renders the same input geometry without rounding.
 | `spacehab-endpoints`   | `commons-18722157/06`  | line endpoint coincidence incorrectly uses the stricter supporting-line overlap tolerance                    |
 | `sao-paulo`            | `commons-173486308/00` | distant coordinate frame obscures small curve contacts                                                       |
 | `opposite-departures`  | `commons-95373158/02`  | Straight edges almost half a turn apart were put in the wrong cyclic order.                                  |
+| `collapsed-face`       | `commons-12476625/00`  | Every segment of a selected face collapsed after coordinate restoration, leaving an empty partition.         |
 
 ## Jest reproductions
 

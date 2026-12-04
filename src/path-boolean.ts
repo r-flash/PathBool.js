@@ -1701,13 +1701,14 @@ function appendBoundary(path: Path, face: DualGraphVertex) {
 /*
  Enumerates the selected inner faces (the atomic regions of the arrangement) in a
  stable order, returning each face's dual-graph vertex alongside its rendered
- `Path` (with holes poked from nested child components). `dumpFaces` and the
+ `Path` (with holes poked from nested child components). Partition operations and the
  Shape Builder API (`getFaces`/`buildShape`) share this enumeration so a region's
  index reliably maps back to its face vertex.
 */
 function enumerateFaces(
     nestingTrees: NestingTree[],
     predicate: (face: DualGraphVertex) => boolean,
+    restore: (path: Path) => Path,
 ): { faces: DualGraphVertex[]; paths: Path[] } {
     const faces: DualGraphVertex[] = [];
     const paths: Path[] = [];
@@ -1727,25 +1728,21 @@ function enumerateFaces(
                 appendBoundary(path, outerFace);
             }
 
-            faces.push(face);
-            paths.push(path);
+            const boundary = restore(path);
+            if (boundary.length) {
+                faces.push(face);
+                paths.push(boundary);
+            }
         }
     }
 
     return { faces, paths };
 }
 
-function dumpFaces(
-    nestingTrees: NestingTree[],
-    predicate: (face: DualGraphVertex) => boolean,
-): Path[] {
-    return enumerateFaces(nestingTrees, predicate).paths;
-}
-
 /*
  Adds the outer face of each nested child component whose parent face is already
  selected. `walkFaces` then traces those outer faces as holes, mirroring the
- hole-poking `enumerateFaces`/`dumpFaces` perform per face — except here the
+ hole-poking `enumerateFaces` perform per face — except here the
  selected regions are unioned, so a child whose own region is also selected has
  its boundary removed as an internal edge instead of becoming a hole.
 */
@@ -1918,9 +1915,9 @@ export class PathBoolean {
         switch (op) {
             case PathBooleanOperation.Division:
             case PathBooleanOperation.Fracture:
-                return dumpFaces(this.nestingTrees, predicate).map((path) =>
+                return enumerateFaces(this.nestingTrees, predicate, (path) =>
                     this.restore(path),
-                );
+                ).paths;
             default: {
                 const selectedFaces = new Set(
                     getSelectedFaces(this.nestingTrees, predicate),
@@ -1960,13 +1957,11 @@ export class PathBoolean {
 
     private getRegions(): { faces: DualGraphVertex[]; paths: Path[] } {
         if (!this.regions) {
-            const regions = enumerateFaces(this.nestingTrees, (face) =>
-                face.flags.some(Boolean),
+            this.regions = enumerateFaces(
+                this.nestingTrees,
+                (face) => face.flags.some(Boolean),
+                (path) => this.restore(path),
             );
-            this.regions = {
-                faces: regions.faces,
-                paths: regions.paths.map((path) => this.restore(path)),
-            };
         }
         return this.regions;
     }

@@ -179,3 +179,24 @@ test("production intersection covers the overlap at nearly opposite departures",
         await isolated(`${root}/opposite-departures`, "raster", "intersection"),
     ).toBeNull();
 });
+
+test("collapsed partition boundaries leave selectable face indices aligned", () => {
+    const graph = new lib.PathBoolean(inputs("collapsed-face"));
+    const faces = graph.getFaces();
+    expect(faces.length).toBeGreaterThan(0);
+    expect(faces).toEqual(graph.get(lib.PathBooleanOperation.Fracture));
+    for (const op of [
+        lib.PathBooleanOperation.Fracture,
+        lib.PathBooleanOperation.Division,
+    ])
+        expect(graph.get(op)).not.toContainEqual([]);
+    faces.forEach((face, i) => {
+        const shape = graph.buildShape([i]);
+        expect(shape.length).toBeGreaterThan(0);
+        const origin = originFor([face]);
+        expect(signedArea(shape, origin)).toBeCloseTo(
+            signedArea(face, origin),
+            10,
+        );
+    });
+});
