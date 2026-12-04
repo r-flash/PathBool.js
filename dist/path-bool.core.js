@@ -970,7 +970,16 @@ const arcSegmentToCenter = (() => {
         // lambda would inflate the corrected ellipse and displace its center.
         // The center calculation clamps a negative radicand caused by roundoff.
         const lambda = x1Prime2 / rx2 + y1Prime2 / ry2;
-        if (lambda > 1) {
+        if (!Number.isFinite(lambda)) {
+            // Form the corrected radii directly when squaring a tiny input
+            // radius underflows or the squared correction factor overflows.
+            const aspect = rx / ry;
+            rx = Math.hypot(xy1Prime[0], xy1Prime[1] === 0 ? 0 : xy1Prime[1] * aspect);
+            ry = Math.hypot(xy1Prime[1], xy1Prime[0] === 0 ? 0 : xy1Prime[0] / aspect);
+            rx2 = rx * rx;
+            ry2 = ry * ry;
+        }
+        else if (lambda > 1) {
             const lambdaSqrt = Math.sqrt(lambda);
             rx *= lambdaSqrt;
             ry *= lambdaSqrt;
@@ -1547,6 +1556,39 @@ function circularArcIntersection(a, b, eps) {
     return out;
 }
 
+const bits = new DataView(new ArrayBuffer(8));
+// Represent a finite double exactly as an integer times a power of two.
+function dyadic(value) {
+    if (!Number.isFinite(value))
+        throw new Error("Non-finite orientation coordinate");
+    bits.setFloat64(0, value);
+    const hi = bits.getUint32(0), lo = bits.getUint32(4);
+    const exponent = (hi >>> 20) & 2047;
+    let significand = (BigInt(hi & 0xfffff) << 32n) | BigInt(lo);
+    if (exponent)
+        significand |= 1n << 52n;
+    if (hi >>> 31)
+        significand = -significand;
+    return [significand, exponent ? exponent - 1075 : -1074];
+}
+// Sign of (a - origin) x (b - origin). The fast determinant is accepted only
+// outside its subtraction/product rounding envelope. Ambiguous signs, overflow
+// and underflow fall back to exact arithmetic on the input doubles, so a tiny
+// real angle is never classified as collinear by a scene-sized tolerance.
+function orientation(origin, a, b) {
+    const left = (a[0] - origin[0]) * (b[1] - origin[1]);
+    const right = (a[1] - origin[1]) * (b[0] - origin[0]);
+    const determinant = left - right;
+    const error = 8 * Number.EPSILON * (Math.abs(left) + Math.abs(right));
+    if (Number.isFinite(error) && error > 0 && Math.abs(determinant) > error)
+        return Math.sign(determinant);
+    const values = [...origin, ...a, ...b].map(dyadic);
+    const exponent = Math.min(...values.map(([, e]) => e));
+    const [ox, oy, ax, ay, bx, by] = values.map(([n, e]) => n << BigInt(e - exponent));
+    const exact = (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
+    return exact > 0n ? 1 : exact < 0n ? -1 : 0;
+}
+
 /** Isolate roots between derivative extrema; no subdivision contact grouping. */
 function lineBezierIntersection(line, curve, eps) {
     if (line[0] !== "L" || (curve[0] !== "C" && curve[0] !== "Q"))
@@ -1560,9 +1602,30 @@ function lineBezierIntersection(line, curve, eps) {
         (p[0] === line[2][0] && p[1] === line[2][1])
         ? 0
         : ux * (p[1] - line[1][1]) - uy * (p[0] - line[1][0]));
-    // A curve lying on the line needs overlap handling, not isolated roots.
-    if (values.every((v) => v === 0))
-        return null;
+    const points = curve.slice(1);
+    const project = (p) => (ux * (p[0] - line[1][0]) + uy * (p[1] - line[1][1])) / length;
+    if (points.every((p) => orientation(line[1], line[2], p) === 0)) {
+        const axis = Math.abs(dx) >= Math.abs(dy) ? 0 : 1;
+        const controls = points.map((p) => (p[axis] - line[1][axis]) / (line[2][axis] - line[1][axis]));
+        const hits = new Map();
+        for (const t of [0, ...bezierExtrema(controls), 1]) {
+            const s = project(samplePathSegmentAt(curve, t));
+            if (s >= 0 && s <= 1)
+                hits.set(t, s);
+        }
+        for (const s of [0, 1])
+            for (const t of scalarRoots(controls.map((v) => v - s)))
+                hits.set(t, s);
+        return [...hits].sort(([a], [b]) => a - b).map(([t, s]) => [s, t]);
+    }
+    return scalarRoots(values).flatMap((t) => {
+        const s = project(samplePathSegmentAt(curve, t));
+        return s >= -eps.param && s <= 1 + eps.param
+            ? [[Math.max(0, Math.min(1, s)), t]]
+            : [];
+    });
+}
+function scalarRoots(values) {
     const at = (t) => {
         const v = values.slice();
         for (let n = v.length - 1; n > 0; n--)
@@ -1612,15 +1675,7 @@ function lineBezierIntersection(line, curve, eps) {
         }
         roots.add(Math.abs(flo) <= Math.abs(fhi) ? lo : hi);
     }
-    return [...roots]
-        .sort((a, b) => a - b)
-        .flatMap((t) => {
-        const p = samplePathSegmentAt(curve, t);
-        const s = (ux * (p[0] - line[1][0]) + uy * (p[1] - line[1][1])) / length;
-        return s >= -eps.param && s <= 1 + eps.param
-            ? [[Math.max(0, Math.min(1, s)), t]]
-            : [];
-    });
+    return [...roots].sort((a, b) => a - b);
 }
 
 function lineSegmentIntersection([[x1, y1], [x2, y2]], [[x3, y3], [x4, y4]], eps) {
@@ -1830,7 +1885,11 @@ function refineRoot(seg0, seg1, initial) {
     }
 }
 function segmentCoordinateScale(seg) {
-    return Math.max(...seg.flatMap((value) => Array.isArray(value) ? value.map(Math.abs) : []), ...(seg[0] === "A" ? [Math.abs(seg[2]), Math.abs(seg[3])] : []));
+    let scale = seg[0] === "A" ? Math.max(Math.abs(seg[2]), Math.abs(seg[3])) : 0;
+    for (const p of seg)
+        if (Array.isArray(p))
+            scale = Math.max(scale, Math.abs(p[0]), Math.abs(p[1]));
+    return scale;
 }
 function rootUncertainty(seg0, seg1, candidate) {
     // The polynomial rounding estimate excludes ellipse reconstruction and
@@ -2098,6 +2157,11 @@ function refineContact(seg0, seg1, group) {
 function polynomialHullsOverlap(a, b) {
     const pa = a.slice(1), pb = b.slice(1);
     const origin = pa[0];
+    // A shared endpoint already witnesses a hull intersection.
+    for (const p of [pa[0], pa[pa.length - 1]])
+        for (const q of [pb[0], pb[pb.length - 1]])
+            if (p[0] === q[0] && p[1] === q[1])
+                return true;
     const roundoff = 32 *
         Number.EPSILON *
         (segmentCoordinateScale(a) + segmentCoordinateScale(b));
@@ -2110,10 +2174,19 @@ function polynomialHullsOverlap(a, b) {
                 const dx = polygon[j][0] - polygon[i][0], dy = polygon[j][1] - polygon[i][1];
                 if (dx === 0 && dy === 0)
                     continue;
-                const project = (p) => dx * (p[1] - origin[1]) - dy * (p[0] - origin[0]);
-                const va = pa.map(project), vb = pb.map(project), error = roundoff * Math.hypot(dx, dy);
-                if (Math.max(...va) < Math.min(...vb) - error ||
-                    Math.max(...vb) < Math.min(...va) - error)
+                let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
+                for (const p of pa) {
+                    const v = dx * (p[1] - origin[1]) - dy * (p[0] - origin[0]);
+                    minA = Math.min(minA, v);
+                    maxA = Math.max(maxA, v);
+                }
+                for (const p of pb) {
+                    const v = dx * (p[1] - origin[1]) - dy * (p[0] - origin[0]);
+                    minB = Math.min(minB, v);
+                    maxB = Math.max(maxB, v);
+                }
+                const error = roundoff * Math.hypot(dx, dy);
+                if (maxA < minB - error || maxB < minA - error)
                     return false;
             }
     return true;
@@ -2379,39 +2452,6 @@ function* map(iter, fn) {
     }
 }
 
-const bits = new DataView(new ArrayBuffer(8));
-// Represent a finite double exactly as an integer times a power of two.
-function dyadic(value) {
-    if (!Number.isFinite(value))
-        throw new Error("Non-finite orientation coordinate");
-    bits.setFloat64(0, value);
-    const hi = bits.getUint32(0), lo = bits.getUint32(4);
-    const exponent = (hi >>> 20) & 2047;
-    let significand = (BigInt(hi & 0xfffff) << 32n) | BigInt(lo);
-    if (exponent)
-        significand |= 1n << 52n;
-    if (hi >>> 31)
-        significand = -significand;
-    return [significand, exponent ? exponent - 1075 : -1074];
-}
-// Sign of (a - origin) x (b - origin). The fast determinant is accepted only
-// outside its subtraction/product rounding envelope. Ambiguous signs, overflow
-// and underflow fall back to exact arithmetic on the input doubles, so a tiny
-// real angle is never classified as collinear by a scene-sized tolerance.
-function orientation(origin, a, b) {
-    const left = (a[0] - origin[0]) * (b[1] - origin[1]);
-    const right = (a[1] - origin[1]) * (b[0] - origin[0]);
-    const determinant = left - right;
-    const error = 8 * Number.EPSILON * (Math.abs(left) + Math.abs(right));
-    if (Number.isFinite(error) && error > 0 && Math.abs(determinant) > error)
-        return Math.sign(determinant);
-    const values = [...origin, ...a, ...b].map(dyadic);
-    const exponent = Math.min(...values.map(([, e]) => e));
-    const [ox, oy, ax, ay, bx, by] = values.map(([n, e]) => n << BigInt(e - exponent));
-    const exact = (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
-    return exact > 0n ? 1 : exact < 0n ? -1 : 0;
-}
-
 /*
  * SPDX-FileCopyrightText: 2024 Adam Platkevič <rflashster@gmail.com>
  *
@@ -2441,16 +2481,16 @@ function withEndpoints(seg, start, end) {
 }
 // Endpoint coincidence belongs to input normalization, before intersections.
 // Snapping already-split edges can create new crossings without splitting them.
-function normalizeInputEndpoints(edges, eps, extent) {
+function normalizeInputEndpoints(edges, eps) {
     const radii = new Map();
     const radius = (p) => radii.get(p[0])?.get(p[1]) ?? eps.point;
-    const roundoff = 64 * Number.EPSILON * extent;
     for (const { seg } of edges) {
         const a = getStartPoint(seg), b = getEndPoint(seg);
         const length = Math.hypot(a[0] - b[0], a[1] - b[1]);
         // Retain deliberately short input edges; numerical copies of one
         // endpoint must not reduce the entire neighborhood to a zero radius.
-        if (length <= roundoff)
+        const localScale = Math.max(Math.abs(a[0]), Math.abs(a[1]), Math.abs(b[0]), Math.abs(b[1]));
+        if (length <= 64 * Number.EPSILON * localScale)
             continue;
         for (const p of [a, b]) {
             let column = radii.get(p[0]);
@@ -3717,7 +3757,7 @@ class PathBoolean {
         const eps = epsilonsForExtent(extent);
         // Normalize input joins before intersecting curves. Converting straight
         // traversals to lines lets coincident pieces share one graph edge.
-        normalizeInputEndpoints(unsplitEdges, eps, extent);
+        normalizeInputEndpoints(unsplitEdges, eps);
         for (const edge of unsplitEdges) {
             edge.seg = lineariseDegenerateSegment(edge.seg, eps.point);
         }
