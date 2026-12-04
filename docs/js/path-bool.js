@@ -1,3 +1,492 @@
+/**
+ * Common utilities
+ * @module glMatrix
+ */
+
+var ARRAY_TYPE = typeof Float32Array !== "undefined" ? Float32Array : Array;
+
+/**
+ * Transpose the values of a mat2
+ *
+ * @param {mat2} out the receiving matrix
+ * @param {ReadonlyMat2} a the source matrix
+ * @returns {mat2} out
+ */
+function transpose(out, a) {
+  // If we are transposing ourselves we can skip a few steps but have to cache
+  // some values
+  if (out === a) {
+    var a1 = a[1];
+    out[1] = a[2];
+    out[2] = a1;
+  } else {
+    out[0] = a[0];
+    out[1] = a[2];
+    out[2] = a[1];
+    out[3] = a[3];
+  }
+  return out;
+}
+
+/**
+ * Creates a matrix from a given angle
+ * This is equivalent to (but much faster than):
+ *
+ *     mat2.identity(dest);
+ *     mat2.rotate(dest, dest, rad);
+ *
+ * @param {mat2} out mat2 receiving operation result
+ * @param {Number} rad the angle to rotate the matrix by
+ * @returns {mat2} out
+ */
+function fromRotation$1(out, rad) {
+  var s = Math.sin(rad);
+  var c = Math.cos(rad);
+  out[0] = c;
+  out[1] = s;
+  out[2] = -s;
+  out[3] = c;
+  return out;
+}
+
+/**
+ * Multiplies two mat2d's
+ *
+ * @param {mat2d} out the receiving matrix
+ * @param {ReadonlyMat2d} a the first operand
+ * @param {ReadonlyMat2d} b the second operand
+ * @returns {mat2d} out
+ */
+function multiply(out, a, b) {
+  var a0 = a[0],
+    a1 = a[1],
+    a2 = a[2],
+    a3 = a[3],
+    a4 = a[4],
+    a5 = a[5];
+  var b0 = b[0],
+    b1 = b[1],
+    b2 = b[2],
+    b3 = b[3],
+    b4 = b[4],
+    b5 = b[5];
+  out[0] = a0 * b0 + a2 * b1;
+  out[1] = a1 * b0 + a3 * b1;
+  out[2] = a0 * b2 + a2 * b3;
+  out[3] = a1 * b2 + a3 * b3;
+  out[4] = a0 * b4 + a2 * b5 + a4;
+  out[5] = a1 * b4 + a3 * b5 + a5;
+  return out;
+}
+
+/**
+ * Rotates a mat2d by the given angle
+ *
+ * @param {mat2d} out the receiving matrix
+ * @param {ReadonlyMat2d} a the matrix to rotate
+ * @param {Number} rad the angle to rotate the matrix by
+ * @returns {mat2d} out
+ */
+function rotate$1(out, a, rad) {
+  var a0 = a[0],
+    a1 = a[1],
+    a2 = a[2],
+    a3 = a[3],
+    a4 = a[4],
+    a5 = a[5];
+  var s = Math.sin(rad);
+  var c = Math.cos(rad);
+  out[0] = a0 * c + a2 * s;
+  out[1] = a1 * c + a3 * s;
+  out[2] = a0 * -s + a2 * c;
+  out[3] = a1 * -s + a3 * c;
+  out[4] = a4;
+  out[5] = a5;
+  return out;
+}
+
+/**
+ * Scales the mat2d by the dimensions in the given vec2
+ *
+ * @param {mat2d} out the receiving matrix
+ * @param {ReadonlyMat2d} a the matrix to translate
+ * @param {ReadonlyVec2} v the vec2 to scale the matrix by
+ * @returns {mat2d} out
+ **/
+function scale$1(out, a, v) {
+  var a0 = a[0],
+    a1 = a[1],
+    a2 = a[2],
+    a3 = a[3],
+    a4 = a[4],
+    a5 = a[5];
+  var v0 = v[0],
+    v1 = v[1];
+  out[0] = a0 * v0;
+  out[1] = a1 * v0;
+  out[2] = a2 * v1;
+  out[3] = a3 * v1;
+  out[4] = a4;
+  out[5] = a5;
+  return out;
+}
+
+/**
+ * Creates a matrix from a given angle
+ * This is equivalent to (but much faster than):
+ *
+ *     mat2d.identity(dest);
+ *     mat2d.rotate(dest, dest, rad);
+ *
+ * @param {mat2d} out mat2d receiving operation result
+ * @param {Number} rad the angle to rotate the matrix by
+ * @returns {mat2d} out
+ */
+function fromRotation(out, rad) {
+  var s = Math.sin(rad),
+    c = Math.cos(rad);
+  out[0] = c;
+  out[1] = s;
+  out[2] = -s;
+  out[3] = c;
+  out[4] = 0;
+  out[5] = 0;
+  return out;
+}
+
+/**
+ * Creates a matrix from a vector translation
+ * This is equivalent to (but much faster than):
+ *
+ *     mat2d.identity(dest);
+ *     mat2d.translate(dest, dest, vec);
+ *
+ * @param {mat2d} out mat2d receiving operation result
+ * @param {ReadonlyVec2} v Translation vector
+ * @returns {mat2d} out
+ */
+function fromTranslation(out, v) {
+  out[0] = 1;
+  out[1] = 0;
+  out[2] = 0;
+  out[3] = 1;
+  out[4] = v[0];
+  out[5] = v[1];
+  return out;
+}
+
+/**
+ * Alias for {@link mat2d.multiply}
+ * @function
+ */
+var mul = multiply;
+
+/**
+ * 2 Dimensional Vector
+ * @module vec2
+ */
+
+/**
+ * Creates a new, empty vec2
+ *
+ * @returns {vec2} a new 2D vector
+ */
+function create() {
+  var out = new ARRAY_TYPE(2);
+  if (ARRAY_TYPE != Float32Array) {
+    out[0] = 0;
+    out[1] = 0;
+  }
+  return out;
+}
+
+/**
+ * Set the components of a vec2 to the given values
+ *
+ * @param {vec2} out the receiving vector
+ * @param {Number} x X component
+ * @param {Number} y Y component
+ * @returns {vec2} out
+ */
+function set(out, x, y) {
+  out[0] = x;
+  out[1] = y;
+  return out;
+}
+
+/**
+ * Adds two vec2's
+ *
+ * @param {vec2} out the receiving vector
+ * @param {ReadonlyVec2} a the first operand
+ * @param {ReadonlyVec2} b the second operand
+ * @returns {vec2} out
+ */
+function add(out, a, b) {
+  out[0] = a[0] + b[0];
+  out[1] = a[1] + b[1];
+  return out;
+}
+
+/**
+ * Subtracts vector b from vector a
+ *
+ * @param {vec2} out the receiving vector
+ * @param {ReadonlyVec2} a the first operand
+ * @param {ReadonlyVec2} b the second operand
+ * @returns {vec2} out
+ */
+function subtract(out, a, b) {
+  out[0] = a[0] - b[0];
+  out[1] = a[1] - b[1];
+  return out;
+}
+
+/**
+ * Divides two vec2's
+ *
+ * @param {vec2} out the receiving vector
+ * @param {ReadonlyVec2} a the first operand
+ * @param {ReadonlyVec2} b the second operand
+ * @returns {vec2} out
+ */
+function divide(out, a, b) {
+  out[0] = a[0] / b[0];
+  out[1] = a[1] / b[1];
+  return out;
+}
+
+/**
+ * Scales a vec2 by a scalar number
+ *
+ * @param {vec2} out the receiving vector
+ * @param {ReadonlyVec2} a the vector to scale
+ * @param {Number} b amount to scale the vector by
+ * @returns {vec2} out
+ */
+function scale(out, a, b) {
+  out[0] = a[0] * b;
+  out[1] = a[1] * b;
+  return out;
+}
+
+/**
+ * Adds two vec2's after scaling the second operand by a scalar value
+ *
+ * @param {vec2} out the receiving vector
+ * @param {ReadonlyVec2} a the first operand
+ * @param {ReadonlyVec2} b the second operand
+ * @param {Number} scale the amount to scale b by before adding
+ * @returns {vec2} out
+ */
+function scaleAndAdd(out, a, b, scale) {
+  out[0] = a[0] + b[0] * scale;
+  out[1] = a[1] + b[1] * scale;
+  return out;
+}
+
+/**
+ * Calculates the squared euclidian distance between two vec2's
+ *
+ * @param {ReadonlyVec2} a the first operand
+ * @param {ReadonlyVec2} b the second operand
+ * @returns {Number} squared distance between a and b
+ */
+function squaredDistance(a, b) {
+  var x = b[0] - a[0],
+    y = b[1] - a[1];
+  return x * x + y * y;
+}
+
+/**
+ * Calculates the squared length of a vec2
+ *
+ * @param {ReadonlyVec2} a vector to calculate squared length of
+ * @returns {Number} squared length of a
+ */
+function squaredLength(a) {
+  var x = a[0],
+    y = a[1];
+  return x * x + y * y;
+}
+
+/**
+ * Negates the components of a vec2
+ *
+ * @param {vec2} out the receiving vector
+ * @param {ReadonlyVec2} a vector to negate
+ * @returns {vec2} out
+ */
+function negate(out, a) {
+  out[0] = -a[0];
+  out[1] = -a[1];
+  return out;
+}
+
+/**
+ * Calculates the dot product of two vec2's
+ *
+ * @param {ReadonlyVec2} a the first operand
+ * @param {ReadonlyVec2} b the second operand
+ * @returns {Number} dot product of a and b
+ */
+function dot(a, b) {
+  return a[0] * b[0] + a[1] * b[1];
+}
+
+/**
+ * Computes the cross product of two vec2's
+ * Note that the cross product must by definition produce a 3D vector
+ *
+ * @param {vec3} out the receiving vector
+ * @param {ReadonlyVec2} a the first operand
+ * @param {ReadonlyVec2} b the second operand
+ * @returns {vec3} out
+ */
+function cross(out, a, b) {
+  var z = a[0] * b[1] - a[1] * b[0];
+  out[0] = out[1] = 0;
+  out[2] = z;
+  return out;
+}
+
+/**
+ * Performs a linear interpolation between two vec2's
+ *
+ * @param {vec2} out the receiving vector
+ * @param {ReadonlyVec2} a the first operand
+ * @param {ReadonlyVec2} b the second operand
+ * @param {Number} t interpolation amount, in the range [0-1], between the two inputs
+ * @returns {vec2} out
+ */
+function lerp$1(out, a, b, t) {
+  var ax = a[0],
+    ay = a[1];
+  out[0] = ax + t * (b[0] - ax);
+  out[1] = ay + t * (b[1] - ay);
+  return out;
+}
+
+/**
+ * Transforms the vec2 with a mat2
+ *
+ * @param {vec2} out the receiving vector
+ * @param {ReadonlyVec2} a the vector to transform
+ * @param {ReadonlyMat2} m matrix to transform with
+ * @returns {vec2} out
+ */
+function transformMat2(out, a, m) {
+  var x = a[0],
+    y = a[1];
+  out[0] = m[0] * x + m[2] * y;
+  out[1] = m[1] * x + m[3] * y;
+  return out;
+}
+
+/**
+ * Transforms the vec2 with a mat2d
+ *
+ * @param {vec2} out the receiving vector
+ * @param {ReadonlyVec2} a the vector to transform
+ * @param {ReadonlyMat2d} m matrix to transform with
+ * @returns {vec2} out
+ */
+function transformMat2d(out, a, m) {
+  var x = a[0],
+    y = a[1];
+  out[0] = m[0] * x + m[2] * y + m[4];
+  out[1] = m[1] * x + m[3] * y + m[5];
+  return out;
+}
+
+/**
+ * Rotate a 2D vector
+ * @param {vec2} out The receiving vec2
+ * @param {ReadonlyVec2} a The vec2 point to rotate
+ * @param {ReadonlyVec2} b The origin of the rotation
+ * @param {Number} rad The angle of rotation in radians
+ * @returns {vec2} out
+ */
+function rotate(out, a, b, rad) {
+  //Translate point to the origin
+  var p0 = a[0] - b[0],
+    p1 = a[1] - b[1],
+    sinC = Math.sin(rad),
+    cosC = Math.cos(rad);
+
+  //perform rotation and translate to correct position
+  out[0] = p0 * cosC - p1 * sinC + b[0];
+  out[1] = p0 * sinC + p1 * cosC + b[1];
+  return out;
+}
+
+/**
+ * Set the components of a vec2 to zero
+ *
+ * @param {vec2} out the receiving vector
+ * @returns {vec2} out
+ */
+function zero(out) {
+  out[0] = 0.0;
+  out[1] = 0.0;
+  return out;
+}
+
+/**
+ * Returns whether or not the vectors exactly have the same elements in the same position (when compared with ===)
+ *
+ * @param {ReadonlyVec2} a The first vector.
+ * @param {ReadonlyVec2} b The second vector.
+ * @returns {Boolean} True if the vectors are equal, false otherwise.
+ */
+function exactEquals(a, b) {
+  return a[0] === b[0] && a[1] === b[1];
+}
+
+/**
+ * Alias for {@link vec2.subtract}
+ * @function
+ */
+var sub = subtract;
+
+/**
+ * Perform some operation over an array of vec2s.
+ *
+ * @param {Array} a the array of vectors to iterate over
+ * @param {Number} stride Number of elements between the start of each vec2. If 0 assumes tightly packed
+ * @param {Number} offset Number of elements to skip at the beginning of the array
+ * @param {Number} count Number of vec2s to iterate over. If 0 iterates over entire array
+ * @param {Function} fn Function to call for each vector in the array
+ * @param {Object} [arg] additional argument to pass to fn
+ * @returns {Array} a
+ * @function
+ */
+(function () {
+  var vec = create();
+  return function (a, stride, offset, count, fn, arg) {
+    var i, l;
+    if (!stride) {
+      stride = 2;
+    }
+    if (!offset) {
+      offset = 0;
+    }
+    if (count) {
+      l = Math.min(count * stride + offset, a.length);
+    } else {
+      l = a.length;
+    }
+    for (i = offset; i < l; i += stride) {
+      vec[0] = a[i];
+      vec[1] = a[i + 1];
+      fn(vec, vec, arg);
+      a[i] = vec[0];
+      a[i + 1] = vec[1];
+    }
+    return a;
+  };
+})();
+
 // https://en.wikipedia.org/wiki/Cohen%E2%80%93Sutherland_algorithm
 const INSIDE = 0;
 const LEFT = 1;
@@ -268,388 +757,27 @@ function epsilonsForExtent(extent) {
     };
 }
 
-/**
- * Common utilities
- * @module glMatrix
- */
-
-var ARRAY_TYPE = typeof Float32Array !== "undefined" ? Float32Array : Array;
-
-/**
- * Transpose the values of a mat2
+/*
+ * SPDX-FileCopyrightText: 2024 Adam Platkevič <rflashster@gmail.com>
  *
- * @param {mat2} out the receiving matrix
- * @param {ReadonlyMat2} a the source matrix
- * @returns {mat2} out
+ * SPDX-License-Identifier: MIT
  */
-function transpose(out, a) {
-  // If we are transposing ourselves we can skip a few steps but have to cache
-  // some values
-  if (out === a) {
-    var a1 = a[1];
-    out[1] = a[2];
-    out[2] = a1;
-  } else {
-    out[0] = a[0];
-    out[1] = a[2];
-    out[2] = a[1];
-    out[3] = a[3];
-  }
-  return out;
+function createVector() {
+    return [0, 0];
 }
-
-/**
- * Creates a matrix from a given angle
- * This is equivalent to (but much faster than):
- *
- *     mat2.identity(dest);
- *     mat2.rotate(dest, dest, rad);
- *
- * @param {mat2} out mat2 receiving operation result
- * @param {Number} rad the angle to rotate the matrix by
- * @returns {mat2} out
- */
-function fromRotation$1(out, rad) {
-  var s = Math.sin(rad);
-  var c = Math.cos(rad);
-  out[0] = c;
-  out[1] = s;
-  out[2] = -s;
-  out[3] = c;
-  return out;
+function vectorsEqual(a, b, eps = 0) {
+    return Math.abs(a[0] - b[0]) <= eps && Math.abs(a[1] - b[1]) <= eps;
 }
-
-/**
- * Multiplies two mat2d's
- *
- * @param {mat2d} out the receiving matrix
- * @param {ReadonlyMat2d} a the first operand
- * @param {ReadonlyMat2d} b the second operand
- * @returns {mat2d} out
- */
-function multiply(out, a, b) {
-  var a0 = a[0],
-    a1 = a[1],
-    a2 = a[2],
-    a3 = a[3],
-    a4 = a[4],
-    a5 = a[5];
-  var b0 = b[0],
-    b1 = b[1],
-    b2 = b[2],
-    b3 = b[3],
-    b4 = b[4],
-    b5 = b[5];
-  out[0] = a0 * b0 + a2 * b1;
-  out[1] = a1 * b0 + a3 * b1;
-  out[2] = a0 * b2 + a2 * b3;
-  out[3] = a1 * b2 + a3 * b3;
-  out[4] = a0 * b4 + a2 * b5 + a4;
-  out[5] = a1 * b4 + a3 * b5 + a5;
-  return out;
+const crossResult = [0, 0, 0];
+function crossProduct(a, b) {
+    return cross(crossResult, a, b)[2];
 }
-
-/**
- * Rotates a mat2d by the given angle
- *
- * @param {mat2d} out the receiving matrix
- * @param {ReadonlyMat2d} a the matrix to rotate
- * @param {Number} rad the angle to rotate the matrix by
- * @returns {mat2d} out
- */
-function rotate$1(out, a, rad) {
-  var a0 = a[0],
-    a1 = a[1],
-    a2 = a[2],
-    a3 = a[3],
-    a4 = a[4],
-    a5 = a[5];
-  var s = Math.sin(rad);
-  var c = Math.cos(rad);
-  out[0] = a0 * c + a2 * s;
-  out[1] = a1 * c + a3 * s;
-  out[2] = a0 * -s + a2 * c;
-  out[3] = a1 * -s + a3 * c;
-  out[4] = a4;
-  out[5] = a5;
-  return out;
+// Math.hypot scales the coordinates before squaring to avoid overflow and underflow.
+const displacement = createVector();
+function vectorDistance(a, b) {
+    subtract(displacement, a, b);
+    return Math.hypot(displacement[0], displacement[1]);
 }
-
-/**
- * Scales the mat2d by the dimensions in the given vec2
- *
- * @param {mat2d} out the receiving matrix
- * @param {ReadonlyMat2d} a the matrix to translate
- * @param {ReadonlyVec2} v the vec2 to scale the matrix by
- * @returns {mat2d} out
- **/
-function scale$1(out, a, v) {
-  var a0 = a[0],
-    a1 = a[1],
-    a2 = a[2],
-    a3 = a[3],
-    a4 = a[4],
-    a5 = a[5];
-  var v0 = v[0],
-    v1 = v[1];
-  out[0] = a0 * v0;
-  out[1] = a1 * v0;
-  out[2] = a2 * v1;
-  out[3] = a3 * v1;
-  out[4] = a4;
-  out[5] = a5;
-  return out;
-}
-
-/**
- * Creates a matrix from a given angle
- * This is equivalent to (but much faster than):
- *
- *     mat2d.identity(dest);
- *     mat2d.rotate(dest, dest, rad);
- *
- * @param {mat2d} out mat2d receiving operation result
- * @param {Number} rad the angle to rotate the matrix by
- * @returns {mat2d} out
- */
-function fromRotation(out, rad) {
-  var s = Math.sin(rad),
-    c = Math.cos(rad);
-  out[0] = c;
-  out[1] = s;
-  out[2] = -s;
-  out[3] = c;
-  out[4] = 0;
-  out[5] = 0;
-  return out;
-}
-
-/**
- * Creates a matrix from a vector translation
- * This is equivalent to (but much faster than):
- *
- *     mat2d.identity(dest);
- *     mat2d.translate(dest, dest, vec);
- *
- * @param {mat2d} out mat2d receiving operation result
- * @param {ReadonlyVec2} v Translation vector
- * @returns {mat2d} out
- */
-function fromTranslation(out, v) {
-  out[0] = 1;
-  out[1] = 0;
-  out[2] = 0;
-  out[3] = 1;
-  out[4] = v[0];
-  out[5] = v[1];
-  return out;
-}
-
-/**
- * Alias for {@link mat2d.multiply}
- * @function
- */
-var mul = multiply;
-
-/**
- * 2 Dimensional Vector
- * @module vec2
- */
-
-/**
- * Creates a new, empty vec2
- *
- * @returns {vec2} a new 2D vector
- */
-function create() {
-  var out = new ARRAY_TYPE(2);
-  if (ARRAY_TYPE != Float32Array) {
-    out[0] = 0;
-    out[1] = 0;
-  }
-  return out;
-}
-
-/**
- * Set the components of a vec2 to the given values
- *
- * @param {vec2} out the receiving vector
- * @param {Number} x X component
- * @param {Number} y Y component
- * @returns {vec2} out
- */
-function set(out, x, y) {
-  out[0] = x;
-  out[1] = y;
-  return out;
-}
-
-/**
- * Adds two vec2's
- *
- * @param {vec2} out the receiving vector
- * @param {ReadonlyVec2} a the first operand
- * @param {ReadonlyVec2} b the second operand
- * @returns {vec2} out
- */
-function add(out, a, b) {
-  out[0] = a[0] + b[0];
-  out[1] = a[1] + b[1];
-  return out;
-}
-
-/**
- * Subtracts vector b from vector a
- *
- * @param {vec2} out the receiving vector
- * @param {ReadonlyVec2} a the first operand
- * @param {ReadonlyVec2} b the second operand
- * @returns {vec2} out
- */
-function subtract(out, a, b) {
-  out[0] = a[0] - b[0];
-  out[1] = a[1] - b[1];
-  return out;
-}
-
-/**
- * Scales a vec2 by a scalar number
- *
- * @param {vec2} out the receiving vector
- * @param {ReadonlyVec2} a the vector to scale
- * @param {Number} b amount to scale the vector by
- * @returns {vec2} out
- */
-function scale(out, a, b) {
-  out[0] = a[0] * b;
-  out[1] = a[1] * b;
-  return out;
-}
-
-/**
- * Calculates the dot product of two vec2's
- *
- * @param {ReadonlyVec2} a the first operand
- * @param {ReadonlyVec2} b the second operand
- * @returns {Number} dot product of a and b
- */
-function dot(a, b) {
-  return a[0] * b[0] + a[1] * b[1];
-}
-
-/**
- * Performs a linear interpolation between two vec2's
- *
- * @param {vec2} out the receiving vector
- * @param {ReadonlyVec2} a the first operand
- * @param {ReadonlyVec2} b the second operand
- * @param {Number} t interpolation amount, in the range [0-1], between the two inputs
- * @returns {vec2} out
- */
-function lerp$1(out, a, b, t) {
-  var ax = a[0],
-    ay = a[1];
-  out[0] = ax + t * (b[0] - ax);
-  out[1] = ay + t * (b[1] - ay);
-  return out;
-}
-
-/**
- * Transforms the vec2 with a mat2
- *
- * @param {vec2} out the receiving vector
- * @param {ReadonlyVec2} a the vector to transform
- * @param {ReadonlyMat2} m matrix to transform with
- * @returns {vec2} out
- */
-function transformMat2(out, a, m) {
-  var x = a[0],
-    y = a[1];
-  out[0] = m[0] * x + m[2] * y;
-  out[1] = m[1] * x + m[3] * y;
-  return out;
-}
-
-/**
- * Transforms the vec2 with a mat2d
- *
- * @param {vec2} out the receiving vector
- * @param {ReadonlyVec2} a the vector to transform
- * @param {ReadonlyMat2d} m matrix to transform with
- * @returns {vec2} out
- */
-function transformMat2d(out, a, m) {
-  var x = a[0],
-    y = a[1];
-  out[0] = m[0] * x + m[2] * y + m[4];
-  out[1] = m[1] * x + m[3] * y + m[5];
-  return out;
-}
-
-/**
- * Rotate a 2D vector
- * @param {vec2} out The receiving vec2
- * @param {ReadonlyVec2} a The vec2 point to rotate
- * @param {ReadonlyVec2} b The origin of the rotation
- * @param {Number} rad The angle of rotation in radians
- * @returns {vec2} out
- */
-function rotate(out, a, b, rad) {
-  //Translate point to the origin
-  var p0 = a[0] - b[0],
-    p1 = a[1] - b[1],
-    sinC = Math.sin(rad),
-    cosC = Math.cos(rad);
-
-  //perform rotation and translate to correct position
-  out[0] = p0 * cosC - p1 * sinC + b[0];
-  out[1] = p0 * sinC + p1 * cosC + b[1];
-  return out;
-}
-
-/**
- * Alias for {@link vec2.subtract}
- * @function
- */
-var sub = subtract;
-
-/**
- * Perform some operation over an array of vec2s.
- *
- * @param {Array} a the array of vectors to iterate over
- * @param {Number} stride Number of elements between the start of each vec2. If 0 assumes tightly packed
- * @param {Number} offset Number of elements to skip at the beginning of the array
- * @param {Number} count Number of vec2s to iterate over. If 0 iterates over entire array
- * @param {Function} fn Function to call for each vector in the array
- * @param {Object} [arg] additional argument to pass to fn
- * @returns {Array} a
- * @function
- */
-(function () {
-  var vec = create();
-  return function (a, stride, offset, count, fn, arg) {
-    var i, l;
-    if (!stride) {
-      stride = 2;
-    }
-    if (!offset) {
-      offset = 0;
-    }
-    if (count) {
-      l = Math.min(count * stride + offset, a.length);
-    } else {
-      l = a.length;
-    }
-    for (i = offset; i < l; i += stride) {
-      vec[0] = a[i];
-      vec[1] = a[i + 1];
-      fn(vec, vec, arg);
-      a[i] = vec[0];
-      a[i + 1] = vec[1];
-    }
-    return a;
-  };
-})();
 
 /*
  * SPDX-FileCopyrightText: 2024 Adam Platkevič <rflashster@gmail.com>
@@ -670,7 +798,7 @@ function deg2rad(deg) {
 // a common scale. atan2 preserves its sign and resolves small angles
 // between nearly parallel vectors during repeated arc subdivision.
 function vectorAngle(u, v) {
-    return Math.atan2(u[0] * v[1] - u[1] * v[0], dot(u, v));
+    return Math.atan2(crossProduct(u, v), dot(u, v));
 }
 function quadraticRoots(a, b, c) {
     if (a === 0)
@@ -687,18 +815,6 @@ function bezierExtrema([a, b, c, d]) {
         ? quadraticRoots(0, a - 2 * b + c, b - a)
         : quadraticRoots(-a + 3 * b - 3 * c + d, 2 * (a - 2 * b + c), b - a);
     return roots.filter((t) => t > 0 && t < 1).sort((a, b) => a - b);
-}
-
-/*
- * SPDX-FileCopyrightText: 2024 Adam Platkevič <rflashster@gmail.com>
- *
- * SPDX-License-Identifier: MIT
- */
-function createVector() {
-    return [0, 0];
-}
-function vectorsEqual(a, b, eps = 0) {
-    return Math.abs(a[0] - b[0]) <= eps && Math.abs(a[1] - b[1]) <= eps;
 }
 
 /*
@@ -742,28 +858,27 @@ function normalizeArcRotationDegrees(phi) {
         normalized -= 360;
     return normalized;
 }
-function pointLineDistance(p, a, b, eps) {
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const lenSq = dx * dx + dy * dy;
-    if (lenSq <= eps * eps) {
-        const px = p[0] - a[0];
-        const py = p[1] - a[1];
-        return Math.hypot(px, py);
-    }
-    const cross = Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx);
-    return cross / Math.sqrt(lenSq);
-}
+const pointLineDistance = (() => {
+    const chord = createVector();
+    const offset = createVector();
+    return function pointLineDistance(p, a, b, eps) {
+        sub(chord, b, a);
+        sub(offset, p, a);
+        const lenSq = squaredLength(chord);
+        if (lenSq <= eps * eps)
+            return Math.hypot(...offset);
+        const cross = Math.abs(crossProduct(offset, chord));
+        return cross / Math.sqrt(lenSq);
+    };
+})();
 // Collinearity does not imply linear parameterization or monotone traversal.
 // Sampling, derivatives, bounds and subdivision must retain Bezier controls.
 function isNearlyLinearSegment(seg, eps = NEARLY_LINEAR_EPS) {
     const a = seg[1];
     const b = getEndPoint(seg);
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
     // A closed cubic can enclose area. When its chord has negligible length,
     // pointLineDistance measures each control’s distance from the start.
-    const chordIsDegenerate = dx * dx + dy * dy <= eps * eps;
+    const chordIsDegenerate = squaredDistance(a, b) <= eps * eps;
     switch (seg[0]) {
         case "L":
             return true;
@@ -804,62 +919,65 @@ function isNearlyLinearSegment(seg, eps = NEARLY_LINEAR_EPS) {
  whose radii are merely too small for its chord is instead grown to fit by
  F.6.6 and is not degenerate at all.
 */
-function lineariseDegenerateSegment(seg, eps) {
-    const a = seg[1];
-    const b = getEndPoint(seg);
-    if (seg[0] === "A") {
-        const degenerateRadii = !isFiniteNumber(seg[2]) ||
-            !isFiniteNumber(seg[3]) ||
-            seg[2] === 0 ||
-            seg[3] === 0;
-        return degenerateRadii ? ["L", a, b] : normalizeArcSegment(seg);
-    }
-    if (seg[0] !== "C" && seg[0] !== "Q")
-        return seg;
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const chordSq = dx * dx + dy * dy;
-    if (dx === 0 && dy === 0) {
-        // A closed quadratic always retraces a line. A closed cubic does too
-        // when both controls lie on the same line through its start. Such a
-        // segment contributes no winding, but leaving it as a curve can create
-        // a face with no interior. Use the farther control to define the line:
-        // the endpoint chord has no direction, and either control may equal a.
-        if (seg[0] === "Q")
-            return ["L", a, b];
-        const distSq = (p) => (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2;
-        const [far, near] = distSq(seg[2]) >= distSq(seg[3])
-            ? [seg[2], seg[3]]
-            : [seg[3], seg[2]];
-        if (pointLineDistance(near, a, far, NEARLY_LINEAR_EPS) <=
-            NEARLY_LINEAR_EPS) {
+const lineariseDegenerateSegment = (() => {
+    const chord = createVector();
+    const offset = createVector();
+    return function lineariseDegenerateSegment(seg, eps) {
+        const a = seg[1];
+        const b = getEndPoint(seg);
+        if (seg[0] === "A") {
+            const degenerateRadii = !isFiniteNumber(seg[2]) ||
+                !isFiniteNumber(seg[3]) ||
+                seg[2] === 0 ||
+                seg[3] === 0;
+            return degenerateRadii ? ["L", a, b] : normalizeArcSegment(seg);
+        }
+        if (seg[0] !== "C" && seg[0] !== "Q")
+            return seg;
+        sub(chord, b, a);
+        const chordSq = squaredLength(chord);
+        if (exactEquals(a, b)) {
+            // A closed quadratic always retraces a line. A closed cubic does too
+            // when both controls lie on the same line through its start. Such a
+            // segment contributes no winding, but leaving it as a curve can create
+            // a face with no interior. Use the farther control to define the line:
+            // the endpoint chord has no direction, and either control may equal a.
+            if (seg[0] === "Q")
+                return ["L", a, b];
+            const distSq = (p) => squaredDistance(p, a);
+            const [far, near] = distSq(seg[2]) >= distSq(seg[3])
+                ? [seg[2], seg[3]]
+                : [seg[3], seg[2]];
+            if (pointLineDistance(near, a, far, NEARLY_LINEAR_EPS) <=
+                NEARLY_LINEAR_EPS) {
+                return ["L", a, b];
+            }
+            return seg;
+        }
+        // A short chord alone says nothing about the area enclosed by a curve.
+        if (chordSq <= eps * eps)
+            return seg;
+        const along = (p) => dot(sub(offset, p, a), chord) / chordSq;
+        const slack = eps / Math.sqrt(chordSq);
+        if (seg[0] === "Q") {
+            if (pointLineDistance(seg[2], a, b, eps) > eps)
+                return seg;
+            const t = along(seg[2]);
+            if (t < -slack || t > 1 + slack)
+                return seg;
             return ["L", a, b];
         }
-        return seg;
-    }
-    // A short chord alone says nothing about the area enclosed by a curve.
-    if (chordSq <= eps * eps)
-        return seg;
-    const along = (p) => ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / chordSq;
-    const slack = eps / Math.sqrt(chordSq);
-    if (seg[0] === "Q") {
-        if (pointLineDistance(seg[2], a, b, eps) > eps)
+        if (pointLineDistance(seg[2], a, b, eps) > eps ||
+            pointLineDistance(seg[3], a, b, eps) > eps) {
             return seg;
-        const t = along(seg[2]);
-        if (t < -slack || t > 1 + slack)
+        }
+        const t1 = along(seg[2]);
+        const t2 = along(seg[3]);
+        if (t1 < -slack || t2 - t1 < -slack || t2 > 1 + slack)
             return seg;
         return ["L", a, b];
-    }
-    if (pointLineDistance(seg[2], a, b, eps) > eps ||
-        pointLineDistance(seg[3], a, b, eps) > eps) {
-        return seg;
-    }
-    const t1 = along(seg[2]);
-    const t2 = along(seg[3]);
-    if (t1 < -slack || t2 - t1 < -slack || t2 > 1 + slack)
-        return seg;
-    return ["L", a, b];
-}
+    };
+})();
 function normalizeArcSegment(seg) {
     let rx = Math.abs(seg[2]);
     let ry = Math.abs(seg[3]);
@@ -884,9 +1002,15 @@ function normalizeArcSegment(seg) {
     }
     return ["A", seg[1], rx, ry, phi, seg[5], seg[6], seg[7]];
 }
-function translateSegment(seg, dx, dy) {
-    return seg.map((value) => Array.isArray(value) ? [value[0] + dx, value[1] + dy] : value);
-}
+const translateSegment = (() => {
+    const offset = createVector();
+    return function translateSegment(seg, dx, dy) {
+        set(offset, dx, dy);
+        return seg.map((value) => Array.isArray(value)
+            ? add(createVector(), value, offset)
+            : value);
+    };
+})();
 // SVG omits an arc with equal endpoints. A closed Bezier can still enclose area.
 function isPointSegment(seg) {
     const start = seg[1];
@@ -941,6 +1065,8 @@ const arcSegmentToCenter = (() => {
     const xy1Prime = createVector();
     const rotationMatrix = createMat2();
     const addend = createVector();
+    const centerPrime = createVector(), radii = createVector(), startDirection = createVector(), endDirection = createVector();
+    const xAxis = [1, 0];
     const cxy = createVector();
     return function arcSegmentToCenter([_A, xy1, rx, ry, phi, fA, fS, xy2,]) {
         if (!isFiniteVector(xy1) || !isFiniteVector(xy2)) {
@@ -999,17 +1125,17 @@ const arcSegmentToCenter = (() => {
         transpose(rotationMatrix, rotationMatrix);
         add(addend, xy1, xy2);
         scale(addend, addend, 0.5);
-        transformMat2(cxy, [cxPrime, cyPrime], rotationMatrix);
+        set(centerPrime, cxPrime, cyPrime);
+        transformMat2(cxy, centerPrime, rotationMatrix);
         add(cxy, cxy, addend);
-        const vec1 = [
-            (xy1Prime[0] - cxPrime) / rx,
-            (xy1Prime[1] - cyPrime) / ry,
-        ];
-        const theta1 = vectorAngle([1, 0], vec1);
-        let deltaTheta = vectorAngle(vec1, [
-            (-xy1Prime[0] - cxPrime) / rx,
-            (-xy1Prime[1] - cyPrime) / ry,
-        ]);
+        set(radii, rx, ry);
+        sub(startDirection, xy1Prime, centerPrime);
+        divide(startDirection, startDirection, radii);
+        negate(endDirection, xy1Prime);
+        sub(endDirection, endDirection, centerPrime);
+        divide(endDirection, endDirection, radii);
+        const theta1 = vectorAngle(xAxis, startDirection);
+        let deltaTheta = vectorAngle(startDirection, endDirection);
         if (!fS && deltaTheta > 0) {
             deltaTheta -= TAU;
         }
@@ -1118,50 +1244,39 @@ const samplePathSegmentAt = (() => {
     };
 })();
 const pathSegmentTangentAtInto = (() => {
-    const tmp = createVector();
+    const first = createVector(), second = createVector(), third = createVector();
     return function pathSegmentTangentAtInto(seg, t, out) {
         if (seg[0] === "L" ||
             (seg[0] === "A" && isNearlyLinearSegment(seg, 0))) {
             const start = seg[1];
             const end = getEndPoint(seg);
-            out[0] = end[0] - start[0];
-            out[1] = end[1] - start[1];
+            sub(out, end, start);
             return out;
         }
         switch (seg[0]) {
-            case "Q": {
-                const p0 = seg[1];
-                const p1 = seg[2];
-                const p2 = seg[3];
-                const ax = p1[0] - p0[0];
-                const ay = p1[1] - p0[1];
-                const bx = p2[0] - p1[0];
-                const by = p2[1] - p1[1];
-                out[0] = 2 * ((1 - t) * ax + t * bx);
-                out[1] = 2 * ((1 - t) * ay + t * by);
-                return out;
-            }
+            case "Q":
             case "C": {
-                const p0 = seg[1];
-                const p1 = seg[2];
-                const p2 = seg[3];
-                const p3 = seg[4];
-                const ax = p1[0] - p0[0];
-                const ay = p1[1] - p0[1];
-                const bx = p2[0] - p1[0];
-                const by = p2[1] - p1[1];
-                const cx = p3[0] - p2[0];
-                const cy = p3[1] - p2[1];
+                sub(first, seg[2], seg[1]);
+                sub(second, seg[3], seg[2]);
                 const u = 1 - t;
-                out[0] = 3 * (u * u * ax + 2 * u * t * bx + t * t * cx);
-                out[1] = 3 * (u * u * ay + 2 * u * t * by + t * t * cy);
+                if (seg[0] === "Q") {
+                    scale(out, first, u);
+                    scaleAndAdd(out, out, second, t);
+                    scale(out, out, 2);
+                }
+                else {
+                    sub(third, seg[4], seg[3]);
+                    scale(out, first, u * u);
+                    scaleAndAdd(out, out, second, 2 * u * t);
+                    scaleAndAdd(out, out, third, t * t);
+                    scale(out, out, 3);
+                }
                 return out;
             }
             case "A": {
                 const centerParametrization = arcSegmentToCenter(normalizeArcSegment(seg));
                 if (!centerParametrization) {
-                    out[0] = seg[7][0] - seg[1][0];
-                    out[1] = seg[7][1] - seg[1][1];
+                    sub(out, seg[7], seg[1]);
                     return out;
                 }
                 const { deltaTheta, phi, theta1, rx, ry } = centerParametrization;
@@ -1170,10 +1285,7 @@ const pathSegmentTangentAtInto = (() => {
                 const sinPhi = Math.sin(deg2rad(phi));
                 const dx = -rx * Math.sin(theta) * deltaTheta;
                 const dy = ry * Math.cos(theta) * deltaTheta;
-                tmp[0] = cosPhi * dx - sinPhi * dy;
-                tmp[1] = sinPhi * dx + cosPhi * dy;
-                out[0] = tmp[0];
-                out[1] = tmp[1];
+                set(out, cosPhi * dx - sinPhi * dy, sinPhi * dx + cosPhi * dy);
                 return out;
             }
         }
@@ -1451,15 +1563,13 @@ function parameterTolerance(seg, eps) {
         const arc = arcSegmentToCenter(seg);
         speed = arc
             ? Math.abs(arc.deltaTheta) * Math.max(arc.rx, arc.ry)
-            : Math.hypot(seg[7][0] - seg[1][0], seg[7][1] - seg[1][1]);
+            : vectorDistance(seg[7], seg[1]);
     }
     else {
         const points = seg.slice(1);
         speed =
             (points.length - 1) *
-                Math.max(...points
-                    .slice(1)
-                    .map((p, i) => Math.hypot(p[0] - points[i][0], p[1] - points[i][1])));
+                Math.max(...points.slice(1).map((p, i) => vectorDistance(p, points[i])));
     }
     return Math.min(eps.param, eps.point / speed);
 }
@@ -1497,139 +1607,172 @@ function orientation(origin, a, b) {
     return exact > 0n ? 1 : exact < 0n ? -1 : 0;
 }
 
-function pathCubicSegmentSelfIntersection(seg) {
-    // A noncollinear cubic has at most one pair of distinct parameters
-    // meeting at an isolated crossing. Closure already supplies that pair.
-    if (seg[1][0] === seg[4][0] && seg[1][1] === seg[4][1]) {
-        return orientation(seg[1], seg[2], seg[3]) === 0 ? null : [0, 1];
-    }
-    // P(t) = a*t^3 + b*t^2 + c*t + d. For distinct parameters t,u,
-    // P(t)=P(u) gives a*((t+u)^2-tu) + b*(t+u) + c = 0.
-    // Form coefficients from successive differences: translating the curve
-    // must not turn endpoint closure into a tiny interior loop.
-    const d0 = [seg[2][0] - seg[1][0], seg[2][1] - seg[1][1]];
-    const d1 = [seg[3][0] - seg[2][0], seg[3][1] - seg[2][1]];
-    const d2 = [seg[4][0] - seg[3][0], seg[4][1] - seg[3][1]];
-    const a = [d2[0] - 2 * d1[0] + d0[0], d2[1] - 2 * d1[1] + d0[1]];
-    const b = [3 * (d1[0] - d0[0]), 3 * (d1[1] - d0[1])];
-    const c = [3 * d0[0], 3 * d0[1]];
-    const cross = (v, w) => v[0] * w[1] - v[1] * w[0];
-    const denominator = cross(b, a);
-    if (denominator === 0)
-        return null;
-    const sum = cross(a, c) / denominator;
-    const discriminant = -3 * sum * sum - (4 * cross(b, c)) / denominator;
-    if (!(discriminant >= 0))
-        return null;
-    const difference = Math.sqrt(discriminant);
-    const t = (sum - difference) / 2, u = (sum + difference) / 2;
-    return Number.isFinite(t) && Number.isFinite(u) && t >= 0 && u <= 1
-        ? [t, u]
-        : null;
-}
-
-function circularArcIntersection(a, b, eps) {
-    if (a[0] !== "A" ||
-        b[0] !== "A" ||
-        Math.abs(a[2]) !== Math.abs(a[3]) ||
-        Math.abs(b[2]) !== Math.abs(b[3]))
-        return null;
-    const ca = arcSegmentToCenter(a), cb = arcSegmentToCenter(b);
-    if (!ca || !cb)
-        return null;
-    const dx = cb.center[0] - ca.center[0], dy = cb.center[1] - ca.center[1];
-    const d = Math.hypot(dx, dy);
-    if (d === 0)
-        return null;
-    const ux = dx / d, uy = dy / d;
-    let points;
-    const shared = [a[1], a[7]].find((p) => [b[1], b[7]].some((q) => p[0] === q[0] && p[1] === q[1]));
-    if (shared) {
-        // One root is known exactly from the SVG endpoints. Factor it out
-        // rather than subtracting nearly equal squared radii at tangency.
-        const step = -2 *
-            ((shared[0] - ca.center[0]) * -uy +
-                (shared[1] - ca.center[1]) * ux);
-        points = [shared, [shared[0] - uy * step, shared[1] + ux * step]];
-    }
-    else {
-        const sum = ca.rx + cb.rx, difference = ca.rx - cb.rx;
-        if (d > sum || d < Math.abs(difference))
-            return [];
-        const along = (d + (difference * sum) / d) / 2;
-        const h = Math.sqrt(Math.max(0, (sum - d) * (sum + d) * (d - difference) * (d + difference))) /
-            (2 * d);
-        const x = ca.center[0] + ux * along, y = ca.center[1] + uy * along;
-        points = [
-            [x - uy * h, y + ux * h],
-            [x + uy * h, y - ux * h],
-        ];
-    }
-    const parameter = (seg, c, p) => {
-        if (p[0] === seg[1][0] && p[1] === seg[1][1])
-            return 0;
-        if (p[0] === seg[7][0] && p[1] === seg[7][1])
-            return 1;
-        const x = seg[1][0] - c.center[0], y = seg[1][1] - c.center[1];
-        const px = p[0] - c.center[0], py = p[1] - c.center[1];
-        let angle = Math.atan2(x * py - y * px, x * px + y * py);
-        const tau = 2 * Math.PI;
-        if (c.deltaTheta > 0 && angle < -eps.param * Math.abs(c.deltaTheta))
-            angle += tau;
-        if (c.deltaTheta < 0 && angle > eps.param * Math.abs(c.deltaTheta))
-            angle -= tau;
-        const t = angle / c.deltaTheta;
-        return t >= -eps.param && t <= 1 + eps.param
-            ? Math.max(0, Math.min(1, t))
+/*
+ * SPDX-FileCopyrightText: 2024 Adam Platkevič <rflashster@gmail.com>
+ *
+ * SPDX-License-Identifier: MIT
+ */
+const pathCubicSegmentSelfIntersection = (() => {
+    const d0 = createVector();
+    const d1 = createVector();
+    const d2 = createVector();
+    const a = createVector();
+    const b = createVector();
+    const c = createVector();
+    return function pathCubicSegmentSelfIntersection(seg) {
+        // A noncollinear cubic has at most one pair of distinct parameters
+        // meeting at an isolated crossing. Closure already supplies that pair.
+        if (exactEquals(seg[1], seg[4])) {
+            return orientation(seg[1], seg[2], seg[3]) === 0 ? null : [0, 1];
+        }
+        // P(t) = a*t^3 + b*t^2 + c*t + d. For distinct parameters t,u,
+        // P(t)=P(u) gives a*((t+u)^2-tu) + b*(t+u) + c = 0.
+        // Form coefficients from successive differences: translating the curve
+        // must not turn endpoint closure into a tiny interior loop.
+        sub(d0, seg[2], seg[1]);
+        sub(d1, seg[3], seg[2]);
+        sub(d2, seg[4], seg[3]);
+        scaleAndAdd(a, d2, d1, -2);
+        add(a, a, d0);
+        sub(b, d1, d0);
+        scale(b, b, 3);
+        scale(c, d0, 3);
+        const denominator = crossProduct(b, a);
+        if (denominator === 0)
+            return null;
+        const sum = crossProduct(a, c) / denominator;
+        const discriminant = -3 * sum * sum - (4 * crossProduct(b, c)) / denominator;
+        if (!(discriminant >= 0))
+            return null;
+        const difference = Math.sqrt(discriminant);
+        const t = (sum - difference) / 2, u = (sum + difference) / 2;
+        return Number.isFinite(t) && Number.isFinite(u) && t >= 0 && u <= 1
+            ? [t, u]
             : null;
     };
-    const out = [];
-    for (const p of points) {
-        const s = parameter(a, ca, p), t = parameter(b, cb, p);
-        if (s !== null &&
-            t !== null &&
-            !out.some(([u, v]) => u === s && v === t))
-            out.push([s, t]);
-    }
-    return out;
-}
+})();
+
+const circularArcIntersection = (() => {
+    const direction = createVector();
+    const normal = createVector();
+    const base = createVector();
+    const first = createVector();
+    const second = createVector();
+    const radius = createVector();
+    const offset = createVector();
+    return function circularArcIntersection(a, b, eps) {
+        if (a[0] !== "A" ||
+            b[0] !== "A" ||
+            Math.abs(a[2]) !== Math.abs(a[3]) ||
+            Math.abs(b[2]) !== Math.abs(b[3]))
+            return null;
+        const ca = arcSegmentToCenter(a), cb = arcSegmentToCenter(b);
+        if (!ca || !cb)
+            return null;
+        sub(direction, cb.center, ca.center);
+        const d = Math.hypot(...direction);
+        if (d === 0)
+            return null;
+        set(direction, direction[0] / d, direction[1] / d);
+        set(normal, -direction[1], direction[0]);
+        let points;
+        const shared = [a[1], a[7]].find((p) => [b[1], b[7]].some((q) => p[0] === q[0] && p[1] === q[1]));
+        if (shared) {
+            // One root is known exactly from the SVG endpoints. Factor it out
+            // rather than subtracting nearly equal squared radii at tangency.
+            sub(radius, shared, ca.center);
+            const step = -2 * dot(radius, normal);
+            scaleAndAdd(second, shared, normal, step);
+            points = [shared, second];
+        }
+        else {
+            const sum = ca.rx + cb.rx, difference = ca.rx - cb.rx;
+            if (d > sum || d < Math.abs(difference))
+                return [];
+            const along = (d + (difference * sum) / d) / 2;
+            const h = Math.sqrt(Math.max(0, (sum - d) *
+                (sum + d) *
+                (d - difference) *
+                (d + difference))) /
+                (2 * d);
+            scaleAndAdd(base, ca.center, direction, along);
+            scaleAndAdd(first, base, normal, h);
+            scaleAndAdd(second, base, normal, -h);
+            points = [first, second];
+        }
+        const parameter = (seg, c, p) => {
+            if (p[0] === seg[1][0] && p[1] === seg[1][1])
+                return 0;
+            if (p[0] === seg[7][0] && p[1] === seg[7][1])
+                return 1;
+            sub(radius, seg[1], c.center);
+            sub(offset, p, c.center);
+            let angle = Math.atan2(crossProduct(radius, offset), dot(radius, offset));
+            const tau = 2 * Math.PI;
+            if (c.deltaTheta > 0 && angle < -eps.param * Math.abs(c.deltaTheta))
+                angle += tau;
+            if (c.deltaTheta < 0 && angle > eps.param * Math.abs(c.deltaTheta))
+                angle -= tau;
+            const t = angle / c.deltaTheta;
+            return t >= -eps.param && t <= 1 + eps.param
+                ? Math.max(0, Math.min(1, t))
+                : null;
+        };
+        const out = [];
+        for (const p of points) {
+            const s = parameter(a, ca, p), t = parameter(b, cb, p);
+            if (s !== null &&
+                t !== null &&
+                !out.some(([u, v]) => u === s && v === t))
+                out.push([s, t]);
+        }
+        return out;
+    };
+})();
 
 /** Isolate roots between derivative extrema; no subdivision contact grouping. */
-function lineBezierIntersection(line, curve, eps) {
-    if (line[0] !== "L" || (curve[0] !== "C" && curve[0] !== "Q"))
-        return null;
-    const dx = line[2][0] - line[1][0], dy = line[2][1] - line[1][1];
-    const length = Math.hypot(dx, dy);
-    if (length === 0)
-        return [];
-    const ux = dx / length, uy = dy / length;
-    const values = curve.slice(1).map((p) => (p[0] === line[1][0] && p[1] === line[1][1]) ||
-        (p[0] === line[2][0] && p[1] === line[2][1])
-        ? 0
-        : ux * (p[1] - line[1][1]) - uy * (p[0] - line[1][0]));
-    const points = curve.slice(1);
-    const project = (p) => (ux * (p[0] - line[1][0]) + uy * (p[1] - line[1][1])) / length;
-    if (points.every((p) => orientation(line[1], line[2], p) === 0)) {
-        const axis = Math.abs(dx) >= Math.abs(dy) ? 0 : 1;
-        const controls = points.map((p) => (p[axis] - line[1][axis]) / (line[2][axis] - line[1][axis]));
-        const hits = new Map();
-        for (const t of [0, ...bezierExtrema(controls), 1]) {
-            const s = project(samplePathSegmentAt(curve, t));
-            if (s >= 0 && s <= 1)
-                hits.set(t, s);
+const lineBezierIntersection = (() => {
+    const direction = createVector();
+    const unit = createVector();
+    const offset = createVector();
+    return function lineBezierIntersection(line, curve, eps) {
+        if (line[0] !== "L" || (curve[0] !== "C" && curve[0] !== "Q"))
+            return null;
+        sub(direction, line[2], line[1]);
+        const length = Math.hypot(...direction);
+        if (length === 0)
+            return [];
+        set(unit, direction[0] / length, direction[1] / length);
+        const points = curve.slice(1);
+        const values = points.map((p) => {
+            if (exactEquals(p, line[1]) || exactEquals(p, line[2]))
+                return 0;
+            sub(offset, p, line[1]);
+            return crossProduct(unit, offset);
+        });
+        const project = (p) => dot(unit, sub(offset, p, line[1])) / length;
+        if (points.every((p) => orientation(line[1], line[2], p) === 0)) {
+            const axis = Math.abs(direction[0]) >= Math.abs(direction[1]) ? 0 : 1;
+            const controls = points.map((p) => (p[axis] - line[1][axis]) / (line[2][axis] - line[1][axis]));
+            const hits = new Map();
+            for (const t of [0, ...bezierExtrema(controls), 1]) {
+                const s = project(samplePathSegmentAt(curve, t));
+                if (s >= 0 && s <= 1)
+                    hits.set(t, s);
+            }
+            for (const s of [0, 1])
+                for (const t of scalarRoots(controls.map((v) => v - s)))
+                    hits.set(t, s);
+            return [...hits].sort(([a], [b]) => a - b).map(([t, s]) => [s, t]);
         }
-        for (const s of [0, 1])
-            for (const t of scalarRoots(controls.map((v) => v - s)))
-                hits.set(t, s);
-        return [...hits].sort(([a], [b]) => a - b).map(([t, s]) => [s, t]);
-    }
-    return scalarRoots(values).flatMap((t) => {
-        const s = project(samplePathSegmentAt(curve, t));
-        return s >= -eps.param && s <= 1 + eps.param
-            ? [[Math.max(0, Math.min(1, s)), t]]
-            : [];
-    });
-}
+        return scalarRoots(values).flatMap((t) => {
+            const s = project(samplePathSegmentAt(curve, t));
+            return s >= -eps.param && s <= 1 + eps.param
+                ? [[Math.max(0, Math.min(1, s)), t]]
+                : [];
+        });
+    };
+})();
 function scalarRoots(values) {
     const at = (t) => {
         const v = values.slice();
@@ -1683,27 +1826,34 @@ function scalarRoots(values) {
     return [...roots].sort((a, b) => a - b);
 }
 
-function lineSegmentIntersection([[x1, y1], [x2, y2]], [[x3, y3], [x4, y4]], eps) {
-    // https://en.wikipedia.org/wiki/Intersection_(geometry)#Two_line_segments
-    const a1 = x2 - x1;
-    const b1 = x3 - x4;
-    const c1 = x3 - x1;
-    const a2 = y2 - y1;
-    const b2 = y3 - y4;
-    const c2 = y3 - y1;
-    const denom = a1 * b2 - a2 * b1;
-    if (Math.abs(denom) <= eps.collinear)
+/*
+ * SPDX-FileCopyrightText: 2024 Adam Platkevič <rflashster@gmail.com>
+ *
+ * SPDX-License-Identifier: MIT
+ */
+const lineSegmentIntersection = (() => {
+    const a = createVector();
+    const b = createVector();
+    const c = createVector();
+    return function lineSegmentIntersection([p1, p2], [p3, p4], eps) {
+        // https://en.wikipedia.org/wiki/Intersection_(geometry)#Two_line_segments
+        sub(a, p2, p1);
+        sub(b, p3, p4);
+        sub(c, p3, p1);
+        const denom = crossProduct(a, b);
+        if (Math.abs(denom) <= eps.collinear)
+            return null;
+        const s = crossProduct(c, b) / denom;
+        const t = crossProduct(a, c) / denom;
+        if (-eps.param <= s &&
+            s <= 1 + eps.param &&
+            -eps.param <= t &&
+            t <= 1 + eps.param) {
+            return [s, t];
+        }
         return null;
-    const s = (c1 * b2 - c2 * b1) / denom;
-    const t = (a1 * c2 - a2 * c1) / denom;
-    if (-eps.param <= s &&
-        s <= 1 + eps.param &&
-        -eps.param <= t &&
-        t <= 1 + eps.param) {
-        return [s, t];
-    }
-    return null;
-}
+    };
+})();
 function lineSegmentsIntersect(seg1, seg2, eps) {
     return !!lineSegmentIntersection(seg1, seg2, eps);
 }
@@ -1713,41 +1863,48 @@ function lineSegmentsIntersect(seg1, seg2, eps) {
  *
  * SPDX-License-Identifier: MIT
  */
-function hasAtMostOneCrossing(a, b) {
-    const differences = (seg) => {
-        const points = seg.slice(1);
-        return points
-            .slice(1)
-            .map((p, i) => [p[0] - points[i][0], p[1] - points[i][1]])
-            .filter((v) => v[0] !== 0 || v[1] !== 0);
-    };
-    const da = differences(a), db = differences(b);
-    if (!da.length || !db.length)
-        return false;
-    const monotone = (d, axis) => d.every((v) => v[axis] > 0) || d.every((v) => v[axis] < 0);
-    if (![0, 1].some((axis) => monotone(da, axis) && monotone(db, axis)))
-        return false;
-    // Bezier derivatives lie in the convex hull of these control differences.
-    // A shared monotone coordinate makes both curves graphs. Disjoint slope
-    // ranges make their difference monotone, so it has at most one zero.
-    let sign = 0;
-    for (const u of da)
-        for (const v of db) {
-            const p = u[0] * v[1], q = u[1] * v[0], cross = p - q;
-            // Cover the short subtraction/product dependency chain; a determinant
-            // indistinguishable from zero cannot certify separate tangent ranges.
-            if (!Number.isFinite(cross) ||
-                Math.abs(cross) <=
-                    8 * Number.EPSILON * (Math.abs(p) + Math.abs(q)) +
-                        Number.MIN_VALUE)
-                return false;
-            const next = Math.sign(cross);
-            if (sign && sign !== next)
-                return false;
-            sign = next;
+const hasAtMostOneCrossing = (() => {
+    const first = [createVector(), createVector(), createVector()];
+    const second = [createVector(), createVector(), createVector()];
+    function differences(seg, scratch) {
+        const active = [];
+        for (let i = 2; i < seg.length; i++) {
+            const delta = scratch[i - 2];
+            sub(delta, seg[i], seg[i - 1]);
+            if (delta[0] !== 0 || delta[1] !== 0)
+                active.push(delta);
         }
-    return true;
-}
+        return active;
+    }
+    return function hasAtMostOneCrossing(a, b) {
+        const da = differences(a, first), db = differences(b, second);
+        if (!da.length || !db.length)
+            return false;
+        const monotone = (d, axis) => d.every((v) => v[axis] > 0) || d.every((v) => v[axis] < 0);
+        if (![0, 1].some((axis) => monotone(da, axis) && monotone(db, axis)))
+            return false;
+        // Bezier derivatives lie in the convex hull of these control differences.
+        // A shared monotone coordinate makes both curves graphs. Disjoint slope
+        // ranges make their difference monotone, so it has at most one zero.
+        let sign = 0;
+        for (const u of da)
+            for (const v of db) {
+                const p = u[0] * v[1], q = u[1] * v[0], cross = p - q;
+                // Cover the short subtraction/product dependency chain; a determinant
+                // indistinguishable from zero cannot certify separate tangent ranges.
+                if (!Number.isFinite(cross) ||
+                    Math.abs(cross) <=
+                        8 * Number.EPSILON * (Math.abs(p) + Math.abs(q)) +
+                            Number.MIN_VALUE)
+                    return false;
+                const next = Math.sign(cross);
+                if (sign && sign !== next)
+                    return false;
+                sign = next;
+            }
+        return true;
+    };
+})();
 function subdivideIntersectionSegment(intSeg) {
     const [seg0, seg1] = splitSegmentAt(intSeg.seg, 0.5);
     const midParam = (intSeg.startParam + intSeg.endParam) / 2;
@@ -1811,20 +1968,26 @@ function segmentsEqual(seg0, seg1, eps) {
     }
     return true;
 }
-function lineSegmentsCollinear(a, b, eps) {
-    // Parallel directions alone do not establish collinearity; nor is a
-    // normalized dot product exactly one for every truly parallel pair.
-    // Bound the perpendicular displacement of both endpoints, symmetrically.
-    const onLine = (line, points) => {
-        const dx = line[1][0] - line[0][0], dy = line[1][1] - line[0][1];
-        const length = Math.hypot(dx, dy);
-        if (length === 0)
-            return false;
-        return points.every((p) => Math.abs(dx * (p[1] - line[0][1]) - dy * (p[0] - line[0][0])) <=
-            eps * length);
+const lineSegmentsCollinear = (() => {
+    const direction = createVector();
+    const offset = createVector();
+    return function lineSegmentsCollinear(a, b, eps) {
+        // Parallel directions alone do not establish collinearity; nor is a
+        // normalized dot product exactly one for every truly parallel pair.
+        // Bound the perpendicular displacement of both endpoints, symmetrically.
+        const onLine = (line, points) => {
+            sub(direction, line[1], line[0]);
+            const length = Math.hypot(...direction);
+            if (length === 0)
+                return false;
+            return points.every((p) => {
+                sub(offset, p, line[0]);
+                return (Math.abs(crossProduct(direction, offset)) <= eps * length);
+            });
+        };
+        return onLine(a, b) && onLine(b, a);
     };
-    return onLine(a, b) && onLine(b, a);
-}
+})();
 function collinearLineSegmentIntersection(a, b) {
     // Project onto A's dominant coordinate, then intersect parameter intervals.
     // Reporting their endpoints once avoids duplicate rounded endpoint splits.
@@ -1853,42 +2016,46 @@ const SEPARATION_SAMPLES = 8;
 // straight line in parameter space can miss a second, shallow crossing.
 // This includes arcs: chord fractions are only initial parameter estimates,
 // especially for a flat Bezier whose speed along the chord is not constant.
-function refineRoot(seg0, seg1, initial) {
-    let best = initial;
-    const roundoff = 32 *
-        Number.EPSILON *
-        (segmentCoordinateScale(seg0) + segmentCoordinateScale(seg1));
-    const a = createVector(), b = createVector();
-    for (;;) {
-        const p = samplePathSegmentAt(seg0, best.t0), q = samplePathSegmentAt(seg1, best.t1);
-        pathSegmentTangentAtInto(seg0, best.t0, a);
-        pathSegmentTangentAtInto(seg1, best.t1, b);
-        const det = a[0] * b[1] - a[1] * b[0];
-        if (det === 0 || best.gap <= roundoff)
-            return best;
-        const fx = p[0] - q[0], fy = p[1] - q[1];
-        const dt0 = -(fx * b[1] - fy * b[0]) / det, dt1 = -(fx * a[1] - fy * a[0]) / det;
-        if (!Number.isFinite(dt0) || !Number.isFinite(dt1))
-            return best;
-        let step = 1;
+const refineRoot = (() => {
+    const a = createVector();
+    const b = createVector();
+    const residual = createVector();
+    return function refineRoot(seg0, seg1, initial) {
+        let best = initial;
+        const roundoff = 32 *
+            Number.EPSILON *
+            (segmentCoordinateScale(seg0) + segmentCoordinateScale(seg1));
         for (;;) {
-            const t0 = Math.max(0, Math.min(1, best.t0 + step * dt0));
-            const t1 = Math.max(0, Math.min(1, best.t1 + step * dt1));
-            if (t0 === best.t0 && t1 === best.t1)
+            const p = samplePathSegmentAt(seg0, best.t0), q = samplePathSegmentAt(seg1, best.t1);
+            pathSegmentTangentAtInto(seg0, best.t0, a);
+            pathSegmentTangentAtInto(seg1, best.t1, b);
+            const det = crossProduct(a, b);
+            if (det === 0 || best.gap <= roundoff)
                 return best;
-            const p = samplePathSegmentAt(seg0, t0), q = samplePathSegmentAt(seg1, t1);
-            const gap = Math.hypot(p[0] - q[0], p[1] - q[1]);
-            if (gap < best.gap) {
-                const improvement = best.gap - gap;
-                best = { t0, t1, gap };
-                if (improvement <= roundoff)
+            sub(residual, p, q);
+            const dt0 = -crossProduct(residual, b) / det, dt1 = -crossProduct(residual, a) / det;
+            if (!Number.isFinite(dt0) || !Number.isFinite(dt1))
+                return best;
+            let step = 1;
+            for (;;) {
+                const t0 = Math.max(0, Math.min(1, best.t0 + step * dt0));
+                const t1 = Math.max(0, Math.min(1, best.t1 + step * dt1));
+                if (t0 === best.t0 && t1 === best.t1)
                     return best;
-                break;
+                const p = samplePathSegmentAt(seg0, t0), q = samplePathSegmentAt(seg1, t1);
+                const gap = vectorDistance(p, q);
+                if (gap < best.gap) {
+                    const improvement = best.gap - gap;
+                    best = { t0, t1, gap };
+                    if (improvement <= roundoff)
+                        return best;
+                    break;
+                }
+                step /= 2;
             }
-            step /= 2;
         }
-    }
-}
+    };
+})();
 function segmentCoordinateScale(seg) {
     let scale = seg[0] === "A" ? Math.max(Math.abs(seg[2]), Math.abs(seg[3])) : 0;
     for (const p of seg)
@@ -1896,34 +2063,37 @@ function segmentCoordinateScale(seg) {
             scale = Math.max(scale, Math.abs(p[0]), Math.abs(p[1]));
     return scale;
 }
-function rootUncertainty(seg0, seg1, candidate) {
-    // The polynomial rounding estimate excludes ellipse reconstruction and
-    // trigonometry. For arcs, staysTogether compares sampled distances alone.
-    if (seg0[0] === "A" || seg1[0] === "A")
-        return [Infinity, Infinity];
-    const a = createVector(), b = createVector();
-    pathSegmentTangentAtInto(seg0, candidate.t0, a);
-    pathSegmentTangentAtInto(seg1, candidate.t1, b);
-    const determinant = Math.abs(a[0] * b[1] - a[1] * b[0]);
-    if (determinant === 0)
-        return [Infinity, Infinity];
-    // Sampling and tangent evaluation each have a short arithmetic dependency
-    // chain. Propagate their rounding envelope through the inverse Jacobian;
-    // unlike a fixed angular threshold, this scales with the actual geometry.
-    const error = candidate.gap +
-        32 *
-            Number.EPSILON *
-            (segmentCoordinateScale(seg0) + segmentCoordinateScale(seg1));
-    // Near a multiple root, the Newton correction underestimates parameter
-    // error by its multiplicity. Bezout bounds that multiplicity by the
-    // product of degrees (a conic for an ellipse, at most cubic for Beziers).
-    const degree = (seg) => seg[0] === "C" ? 3 : seg[0] === "L" ? 1 : 2;
-    const multiplicity = degree(seg0) * degree(seg1);
-    return [
-        (multiplicity * error * Math.hypot(...b)) / determinant,
-        (multiplicity * error * Math.hypot(...a)) / determinant,
-    ];
-}
+const rootUncertainty = (() => {
+    const a = createVector();
+    const b = createVector();
+    return function rootUncertainty(seg0, seg1, candidate) {
+        // The polynomial rounding estimate excludes ellipse reconstruction and
+        // trigonometry. For arcs, staysTogether compares sampled distances alone.
+        if (seg0[0] === "A" || seg1[0] === "A")
+            return [Infinity, Infinity];
+        pathSegmentTangentAtInto(seg0, candidate.t0, a);
+        pathSegmentTangentAtInto(seg1, candidate.t1, b);
+        const determinant = Math.abs(crossProduct(a, b));
+        if (determinant === 0)
+            return [Infinity, Infinity];
+        // Sampling and tangent evaluation each have a short arithmetic dependency
+        // chain. Propagate their rounding envelope through the inverse Jacobian;
+        // unlike a fixed angular threshold, this scales with the actual geometry.
+        const error = candidate.gap +
+            32 *
+                Number.EPSILON *
+                (segmentCoordinateScale(seg0) + segmentCoordinateScale(seg1));
+        // Near a multiple root, the Newton correction underestimates parameter
+        // error by its multiplicity. Bezout bounds that multiplicity by the
+        // product of degrees (a conic for an ellipse, at most cubic for Beziers).
+        const degree = (seg) => seg[0] === "C" ? 3 : seg[0] === "L" ? 1 : 2;
+        const multiplicity = degree(seg0) * degree(seg1);
+        return [
+            (multiplicity * error * Math.hypot(...b)) / determinant,
+            (multiplicity * error * Math.hypot(...a)) / determinant,
+        ];
+    };
+})();
 function staysTogether(seg0, seg1, a, b, eps) {
     const ua = rootUncertainty(seg0, seg1, a), ub = rootUncertainty(seg0, seg1, b);
     if (Math.abs(a.t0 - b.t0) > ua[0] + ub[0] + eps.param ||
@@ -1933,7 +2103,7 @@ function staysTogether(seg0, seg1, a, b, eps) {
         const s = k / SEPARATION_SAMPLES;
         const p = samplePathSegmentAt(seg0, lerp(a.t0, b.t0, s));
         const q = samplePathSegmentAt(seg1, lerp(a.t1, b.t1, s));
-        if (Math.hypot(p[0] - q[0], p[1] - q[1]) > eps.point)
+        if (vectorDistance(p, q) > eps.point)
             return false;
     }
     return true;
@@ -2074,13 +2244,13 @@ function overlapEnds(seg0, seg1, group, eps) {
     ];
     const a = samplePathSegmentAt(seg0, ends[0][0]);
     const b = samplePathSegmentAt(seg0, ends[1][0]);
-    if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= eps.point)
+    if (vectorDistance(a, b) <= eps.point)
         return null;
     for (let k = 0; k <= OVERLAP_VERIFY_SAMPLES; k++) {
         const s = k / OVERLAP_VERIFY_SAMPLES;
         const p = samplePathSegmentAt(seg0, lerp(ends[0][0], ends[1][0], s));
         const q = samplePathSegmentAt(seg1, lerp(ends[0][1], ends[1][1], s));
-        if (Math.hypot(p[0] - q[0], p[1] - q[1]) > eps.point)
+        if (vectorDistance(p, q) > eps.point)
             return null;
     }
     return ends;
@@ -2130,7 +2300,7 @@ function refineContact(seg0, seg1, group) {
         const t1 = lerp(first.t1, last.t1, s);
         const p = samplePathSegmentAt(seg0, t0);
         const q = samplePathSegmentAt(seg1, t1);
-        return { t0, t1, gap: Math.hypot(p[0] - q[0], p[1] - q[1]) };
+        return { t0, t1, gap: vectorDistance(p, q) };
     };
     let lo = 0;
     let hi = 1;
@@ -2159,43 +2329,50 @@ function refineContact(seg0, seg1, group) {
         ? [refined.t0, refined.t1]
         : [best.t0, best.t1];
 }
-function polynomialHullsOverlap(a, b) {
-    const pa = a.slice(1), pb = b.slice(1);
-    const origin = pa[0];
-    // A shared endpoint already witnesses a hull intersection.
-    for (const p of [pa[0], pa[pa.length - 1]])
-        for (const q of [pb[0], pb[pb.length - 1]])
-            if (p[0] === q[0] && p[1] === q[1])
-                return true;
-    const roundoff = 32 *
-        Number.EPSILON *
-        (segmentCoordinateScale(a) + segmentCoordinateScale(b));
-    // Any separating axis proves the convex control hulls disjoint. Testing
-    // every control-polygon pair includes every hull edge without constructing
-    // either hull; projection is relative to one point to avoid cancellation.
-    for (const polygon of [pa, pb])
-        for (let i = 0; i < polygon.length; i++)
-            for (let j = i + 1; j < polygon.length; j++) {
-                const dx = polygon[j][0] - polygon[i][0], dy = polygon[j][1] - polygon[i][1];
-                if (dx === 0 && dy === 0)
-                    continue;
-                let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
-                for (const p of pa) {
-                    const v = dx * (p[1] - origin[1]) - dy * (p[0] - origin[0]);
-                    minA = Math.min(minA, v);
-                    maxA = Math.max(maxA, v);
+const polynomialHullsOverlap = (() => {
+    const direction = createVector();
+    const offset = createVector();
+    return function polynomialHullsOverlap(a, b) {
+        const pa = a.slice(1), pb = b.slice(1);
+        const origin = pa[0];
+        // A shared endpoint already witnesses a hull intersection.
+        for (const p of [pa[0], pa[pa.length - 1]])
+            for (const q of [pb[0], pb[pb.length - 1]])
+                if (p[0] === q[0] && p[1] === q[1])
+                    return true;
+        const roundoff = 32 *
+            Number.EPSILON *
+            (segmentCoordinateScale(a) + segmentCoordinateScale(b));
+        // Any separating axis proves the convex control hulls disjoint. Testing
+        // every control-polygon pair includes every hull edge without constructing
+        // either hull; projection is relative to one point to avoid cancellation.
+        for (const polygon of [pa, pb])
+            for (let i = 0; i < polygon.length; i++)
+                for (let j = i + 1; j < polygon.length; j++) {
+                    sub(direction, polygon[j], polygon[i]);
+                    const [dx, dy] = direction;
+                    if (dx === 0 && dy === 0)
+                        continue;
+                    let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
+                    for (const p of pa) {
+                        sub(offset, p, origin);
+                        const v = crossProduct(direction, offset);
+                        minA = Math.min(minA, v);
+                        maxA = Math.max(maxA, v);
+                    }
+                    for (const p of pb) {
+                        sub(offset, p, origin);
+                        const v = crossProduct(direction, offset);
+                        minB = Math.min(minB, v);
+                        maxB = Math.max(maxB, v);
+                    }
+                    const error = roundoff * Math.hypot(dx, dy);
+                    if (maxA < minB - error || maxB < minA - error)
+                        return false;
                 }
-                for (const p of pb) {
-                    const v = dx * (p[1] - origin[1]) - dy * (p[0] - origin[0]);
-                    minB = Math.min(minB, v);
-                    maxB = Math.max(maxB, v);
-                }
-                const error = roundoff * Math.hypot(dx, dy);
-                if (maxA < minB - error || maxB < minA - error)
-                    return false;
-            }
-    return true;
-}
+        return true;
+    };
+})();
 function pathSegmentIntersection(a, b, eps) {
     const resolution = eps.point;
     if ([a, b].some((s) => s[0] === "L" && s[1][0] === s[2][0] && s[1][1] === s[2][1]))
@@ -2278,7 +2455,7 @@ function intersectOrdered(seg0, seg1, eps, resolution) {
         candidates.push({
             t0,
             t1,
-            gap: Math.hypot(p[0] - q[0], p[1] - q[1]),
+            gap: vectorDistance(p, q),
         });
     }
     // Connected segments provide exact endpoint roots. Seed them explicitly:
@@ -2379,52 +2556,53 @@ const binomial = [
     [1, 5, 10, 10, 5, 1],
 ];
 /** Contribution to the signed area integral, relative to a nearby origin. */
-function segmentArea(segment, origin) {
-    const seg = translateSegment(segment, -origin[0], -origin[1]);
-    if (seg[0] === "A") {
-        const start = seg[1], end = seg[7], arc = arcSegmentToCenter(seg);
-        if (!arc)
-            return (start[0] * end[1] - start[1] * end[0]) / 2;
-        const theta = arc.deltaTheta;
-        let excess;
-        if (Math.abs(theta) >= 1)
-            excess = theta - Math.sin(theta);
-        else {
-            // theta - sin(theta) loses all digits for a very short arc.
-            let term = (theta * theta * theta) / 6;
-            excess = term;
-            for (let degree = 5;; degree += 2) {
-                term *= (-theta * theta) / ((degree - 1) * degree);
-                const next = excess + term;
-                if (next === excess)
-                    break;
-                excess = next;
+const segmentArea = (() => {
+    const delta = createVector();
+    return function segmentArea(segment, origin) {
+        const seg = translateSegment(segment, -origin[0], -origin[1]);
+        if (seg[0] === "A") {
+            const start = seg[1], end = seg[7], arc = arcSegmentToCenter(seg);
+            if (!arc)
+                return crossProduct(start, end) / 2;
+            const theta = arc.deltaTheta;
+            let excess;
+            if (Math.abs(theta) >= 1)
+                excess = theta - Math.sin(theta);
+            else {
+                // theta - sin(theta) loses all digits for a very short arc.
+                let term = (theta * theta * theta) / 6;
+                excess = term;
+                for (let degree = 5;; degree += 2) {
+                    term *= (-theta * theta) / ((degree - 1) * degree);
+                    const next = excess + term;
+                    if (next === excess)
+                        break;
+                    excess = next;
+                }
             }
+            return (crossProduct(start, end) + arc.rx * arc.ry * excess) / 2;
         }
-        return ((start[0] * end[1] - start[1] * end[0] + arc.rx * arc.ry * excess) /
-            2);
-    }
-    // Integrate Bernstein products directly. For degree n, P' has degree
-    // n-1 and integral(B_i^n B_j^(n-1)) = C(n,i) C(n-1,j) /
-    // (2n C(2n-1,i+j)). P' contributes n and area contributes another 1/2.
-    const points = seg.slice(1);
-    const n = points.length - 1;
-    let total = 0, correction = 0;
-    for (let i = 0; i <= n; i++)
-        for (let j = 0; j < n; j++) {
-            const dx = points[j + 1][0] - points[j][0];
-            const dy = points[j + 1][1] - points[j][1];
-            const term = ((points[i][0] * dy - points[i][1] * dx) *
-                binomial[n][i] *
-                binomial[n - 1][j]) /
-                binomial[2 * n - 1][i + j] /
-                4;
-            const adjusted = term - correction, next = total + adjusted;
-            correction = next - total - adjusted;
-            total = next;
-        }
-    return total;
-}
+        // Integrate Bernstein products directly. For degree n, P' has degree
+        // n-1 and integral(B_i^n B_j^(n-1)) = C(n,i) C(n-1,j) /
+        // (2n C(2n-1,i+j)). P' contributes n and area contributes another 1/2.
+        const points = seg.slice(1);
+        const n = points.length - 1;
+        let total = 0, correction = 0;
+        for (let i = 0; i <= n; i++)
+            for (let j = 0; j < n; j++) {
+                sub(delta, points[j + 1], points[j]);
+                const term = (crossProduct(points[i], delta) *
+                    binomial[n][i] *
+                    binomial[n - 1][j]) /
+                    binomial[2 * n - 1][i + j] /
+                    4;
+                const adjusted = term - correction, next = total + adjusted;
+                correction = next - total - adjusted;
+                total = next;
+            }
+        return total;
+    };
+})();
 
 /*
  * SPDX-FileCopyrightText: 2024 Adam Platkevič <rflashster@gmail.com>
@@ -2500,7 +2678,7 @@ function normalizeInputEndpoints(edges, eps) {
     const radius = (p) => radii.get(p[0])?.get(p[1]) ?? eps.point;
     for (const { seg } of edges) {
         const a = getStartPoint(seg), b = getEndPoint(seg);
-        const length = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        const length = vectorDistance(a, b);
         // Retain deliberately short input edges; numerical copies of one
         // endpoint must not reduce the entire neighborhood to a zero radius.
         const localScale = Math.max(Math.abs(a[0]), Math.abs(a[1]), Math.abs(b[0]), Math.abs(b[1]));
@@ -2531,7 +2709,7 @@ function normalizeInputEndpoints(edges, eps) {
     for (const point of points) {
         let closest, distance = radius(point);
         for (const p of tree.find(boundingBoxAroundPoint(point, distance))) {
-            const d = Math.hypot(point[0] - p.point[0], point[1] - p.point[1]);
+            const d = vectorDistance(point, p.point);
             if (d === 0 || d < Math.min(distance, p.radius)) {
                 closest = p;
                 distance = d;
@@ -3077,7 +3255,8 @@ const getIncidenceAngle = (() => {
         if (t0 === 0 && (seg[0] === "C" || seg[0] === "Q")) {
             const points = seg.slice(1);
             for (const point of points.slice(1)) {
-                const dx = point[0] - points[0][0], dy = point[1] - points[0][1];
+                sub(tangent, point, points[0]);
+                const [dx, dy] = tangent;
                 if (dx !== 0 || dy !== 0)
                     return Math.atan2(dy, dx);
             }
@@ -3087,7 +3266,8 @@ const getIncidenceAngle = (() => {
         for (;;) {
             const tNext = Math.min(1, t0 + dt);
             samplePathSegmentAtInto(seg, tNext, pNext);
-            const dx = pNext[0] - p0[0], dy = pNext[1] - p0[1];
+            sub(tangent, pNext, p0);
+            const [dx, dy] = tangent;
             if (dx !== 0 || dy !== 0)
                 return Math.atan2(dy, dx);
             if (tNext === 1)
@@ -3101,67 +3281,74 @@ const getIncidenceAngle = (() => {
 // the left. This also resolves third-order contacts that tangent sampling
 // rounds to a tie. A purely tangential difference needs reparametrization;
 // return zero so the caller can compare curvature at equal arc length.
-function compareBezierDeparture(a, b) {
-    const sa = a.segments[0], sb = b.segments[0];
-    if (sa[0] === "A" || sa[0] !== sb[0])
-        return 0;
-    const pa = sa.slice(1), pb = sb.slice(1);
-    if (pa[0][0] !== pb[0][0] || pa[0][1] !== pb[0][1])
-        return 0;
-    let tangent;
-    for (let i = 1; i < pa.length; i++) {
-        if (pa[i][0] !== pb[i][0] || pa[i][1] !== pb[i][1]) {
-            if (!tangent)
-                return 0;
-            return (tangent[0] * (pa[i][1] - pb[i][1]) -
-                tangent[1] * (pa[i][0] - pb[i][0]));
+const compareBezierDeparture = (() => {
+    const tangent = createVector();
+    const delta = createVector();
+    return function compareBezierDeparture(a, b) {
+        const sa = a.segments[0], sb = b.segments[0];
+        if (sa[0] === "A" || sa[0] !== sb[0])
+            return 0;
+        const pa = sa.slice(1), pb = sb.slice(1);
+        if (pa[0][0] !== pb[0][0] || pa[0][1] !== pb[0][1])
+            return 0;
+        zero(tangent);
+        for (let i = 1; i < pa.length; i++) {
+            if (!exactEquals(pa[i], pb[i])) {
+                sub(delta, pa[i], pb[i]);
+                return crossProduct(tangent, delta);
+            }
+            if (tangent[0] === 0 && tangent[1] === 0)
+                sub(tangent, pa[i], pa[0]);
         }
-        const dx = pa[i][0] - pa[0][0], dy = pa[i][1] - pa[0][1];
-        if (!tangent && (dx !== 0 || dy !== 0))
-            tangent = [dx, dy];
-    }
-    return 0;
-}
-function bezierCurvature(edge) {
-    const seg = edge.segments[0];
-    if (seg[0] !== "C" && seg[0] !== "Q")
-        return undefined;
-    const p = seg.slice(1);
-    const n = p.length - 1;
-    const d = p
-        .slice(1)
-        .map((q, i) => [q[0] - p[i][0], q[1] - p[i][1]]);
-    const v = d[0].map((x) => n * x);
-    const a = [
-        n * (n - 1) * (d[1][0] - d[0][0]),
-        n * (n - 1) * (d[1][1] - d[0][1]),
-    ];
-    const j = n === 3
-        ? [
-            6 * (d[2][0] - 2 * d[1][0] + d[0][0]),
-            6 * (d[2][1] - 2 * d[1][1] + d[0][1]),
-        ]
-        : [0, 0];
-    const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
-    const speed = Math.hypot(...v), speed2 = speed * speed;
-    if (speed === 0)
-        return undefined;
-    const va = cross(v, a), dot = v[0] * a[0] + v[1] * a[1];
-    const curvature = va / (speed2 * speed);
-    const derivative = (cross(v, j) * speed2 - 3 * va * dot) / (speed2 * speed2 * speed2);
-    // Propagate coordinate roundoff through the endpoint derivatives. This
-    // separates equal curvature with unequal curvature derivative without
-    // letting the last bits of a subdivided control point decide the order.
-    const error = 64 * Number.EPSILON * Math.max(...p.flat().map(Math.abs));
-    const acceleration = Math.hypot(...a), jerk = Math.hypot(...j);
-    const curvatureError = (error * (1 + acceleration / speed)) / speed2;
-    const derivativeError = (error *
-        (1 +
-            (acceleration + jerk) / speed +
-            (acceleration * acceleration) / speed2)) /
-        (speed2 * speed);
-    return { curvature, derivative, curvatureError, derivativeError };
-}
+        return 0;
+    };
+})();
+const bezierCurvature = (() => {
+    const d0 = createVector();
+    const d1 = createVector();
+    const v = createVector();
+    const a = createVector();
+    const j = createVector();
+    return function bezierCurvature(edge) {
+        const seg = edge.segments[0];
+        if (seg[0] !== "C" && seg[0] !== "Q")
+            return undefined;
+        const p = seg.slice(1);
+        const n = p.length - 1;
+        sub(d0, p[1], p[0]);
+        sub(d1, p[2], p[1]);
+        scale(v, d0, n);
+        sub(a, d1, d0);
+        scale(a, a, n * (n - 1));
+        if (n === 3) {
+            sub(j, p[3], p[2]);
+            scaleAndAdd(j, j, d1, -2);
+            add(j, j, d0);
+            scale(j, j, 6);
+        }
+        else
+            zero(j);
+        const speed = Math.hypot(...v), speed2 = speed * speed;
+        if (speed === 0)
+            return undefined;
+        const va = crossProduct(v, a), dot$1 = dot(v, a);
+        const curvature = va / (speed2 * speed);
+        const derivative = (crossProduct(v, j) * speed2 - 3 * va * dot$1) /
+            (speed2 * speed2 * speed2);
+        // Propagate coordinate roundoff through the endpoint derivatives. This
+        // separates equal curvature with unequal curvature derivative without
+        // letting the last bits of a subdivided control point decide the order.
+        const error = 64 * Number.EPSILON * Math.max(...p.flat().map(Math.abs));
+        const acceleration = Math.hypot(...a), jerk = Math.hypot(...j);
+        const curvatureError = (error * (1 + acceleration / speed)) / speed2;
+        const derivativeError = (error *
+            (1 +
+                (acceleration + jerk) / speed +
+                (acceleration * acceleration) / speed2)) /
+            (speed2 * speed);
+        return { curvature, derivative, curvatureError, derivativeError };
+    };
+})();
 // Starting the cyclic order in an empty sector keeps nearly equal tangents
 // together even when atan2 places them on opposite sides of its branch cut.
 function angularCut(angles) {
@@ -3834,8 +4021,20 @@ class PathBoolean {
     }
 }
 
+/*
+ * SPDX-FileCopyrightText: 2024 Adam Platkevič <rflashster@gmail.com>
+ *
+ * SPDX-License-Identifier: MIT
+ */
 function* toAbsoluteCommands(commands) {
     let lastPoint = [0, 0];
+    const delta = createVector();
+    function relativePoint(x, y) {
+        const point = createVector();
+        set(delta, x, y);
+        add(point, lastPoint, delta);
+        return point;
+    }
     let firstPoint = lastPoint;
     for (const cmd of commands) {
         switch (cmd[0]) {
@@ -3881,14 +4080,11 @@ function* toAbsoluteCommands(commands) {
                 yield ["L", lastPoint];
                 break;
             case "m":
-                lastPoint = firstPoint = [
-                    lastPoint[0] + cmd[1],
-                    lastPoint[1] + cmd[2],
-                ];
+                lastPoint = firstPoint = relativePoint(cmd[1], cmd[2]);
                 yield ["M", lastPoint];
                 break;
             case "l":
-                lastPoint = [lastPoint[0] + cmd[1], lastPoint[1] + cmd[2]];
+                lastPoint = relativePoint(cmd[1], cmd[2]);
                 yield ["L", lastPoint];
                 break;
             case "h":
@@ -3902,42 +4098,27 @@ function* toAbsoluteCommands(commands) {
             case "c":
                 yield [
                     "C",
-                    [lastPoint[0] + cmd[1], lastPoint[1] + cmd[2]],
-                    [lastPoint[0] + cmd[3], lastPoint[1] + cmd[4]],
-                    (lastPoint = [
-                        lastPoint[0] + cmd[5],
-                        lastPoint[1] + cmd[6],
-                    ]),
+                    relativePoint(cmd[1], cmd[2]),
+                    relativePoint(cmd[3], cmd[4]),
+                    (lastPoint = relativePoint(cmd[5], cmd[6])),
                 ];
                 break;
             case "s":
                 yield [
                     "S",
-                    [lastPoint[0] + cmd[1], lastPoint[1] + cmd[2]],
-                    (lastPoint = [
-                        lastPoint[0] + cmd[3],
-                        lastPoint[1] + cmd[4],
-                    ]),
+                    relativePoint(cmd[1], cmd[2]),
+                    (lastPoint = relativePoint(cmd[3], cmd[4])),
                 ];
                 break;
             case "q":
                 yield [
                     "Q",
-                    [lastPoint[0] + cmd[1], lastPoint[1] + cmd[2]],
-                    (lastPoint = [
-                        lastPoint[0] + cmd[3],
-                        lastPoint[1] + cmd[4],
-                    ]),
+                    relativePoint(cmd[1], cmd[2]),
+                    (lastPoint = relativePoint(cmd[3], cmd[4])),
                 ];
                 break;
             case "t":
-                yield [
-                    "T",
-                    (lastPoint = [
-                        lastPoint[0] + cmd[1],
-                        lastPoint[1] + cmd[2],
-                    ]),
-                ];
+                yield ["T", (lastPoint = relativePoint(cmd[1], cmd[2]))];
                 break;
             case "a":
                 yield [
@@ -3947,10 +4128,7 @@ function* toAbsoluteCommands(commands) {
                     cmd[3],
                     cmd[4],
                     cmd[5],
-                    (lastPoint = [
-                        lastPoint[0] + cmd[6],
-                        lastPoint[1] + cmd[7],
-                    ]),
+                    (lastPoint = relativePoint(cmd[6], cmd[7])),
                 ];
                 break;
         }
@@ -3963,7 +4141,10 @@ function* toAbsoluteCommands(commands) {
  * SPDX-License-Identifier: MIT
  */
 function reflectControlPoint(point, controlPoint) {
-    return [2 * point[0] - controlPoint[0], 2 * point[1] - controlPoint[1]];
+    const reflected = createVector();
+    scale(reflected, point, 2);
+    sub(reflected, reflected, controlPoint);
+    return reflected;
 }
 function* pathFromCommands(commands) {
     let firstPoint = null;

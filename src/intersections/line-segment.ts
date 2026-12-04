@@ -3,43 +3,45 @@
  *
  * SPDX-License-Identifier: MIT
  */
+import { vec2 } from "gl-matrix";
+
 import { Epsilons } from "../config";
-import { Vector } from "../primitives/Vector";
+import { createVector, crossProduct, Vector } from "../primitives/Vector";
 
 type LineSegment = [Vector, Vector];
 
-export function lineSegmentIntersection(
-    [[x1, y1], [x2, y2]]: LineSegment,
-    [[x3, y3], [x4, y4]]: LineSegment,
-    eps: Epsilons,
-): [number, number] | null {
-    // https://en.wikipedia.org/wiki/Intersection_(geometry)#Two_line_segments
+export const lineSegmentIntersection = (() => {
+    const a = createVector();
+    const b = createVector();
+    const c = createVector();
+    return function lineSegmentIntersection(
+        [p1, p2]: LineSegment,
+        [p3, p4]: LineSegment,
+        eps: Epsilons,
+    ): [number, number] | null {
+        // https://en.wikipedia.org/wiki/Intersection_(geometry)#Two_line_segments
 
-    const a1 = x2 - x1;
-    const b1 = x3 - x4;
-    const c1 = x3 - x1;
-    const a2 = y2 - y1;
-    const b2 = y3 - y4;
-    const c2 = y3 - y1;
+        vec2.sub(a, p2, p1);
+        vec2.sub(b, p3, p4);
+        vec2.sub(c, p3, p1);
+        const denom = crossProduct(a, b);
+        if (Math.abs(denom) <= eps.collinear) return null;
 
-    const denom = a1 * b2 - a2 * b1;
+        const s = crossProduct(c, b) / denom;
+        const t = crossProduct(a, c) / denom;
 
-    if (Math.abs(denom) <= eps.collinear) return null;
+        if (
+            -eps.param <= s &&
+            s <= 1 + eps.param &&
+            -eps.param <= t &&
+            t <= 1 + eps.param
+        ) {
+            return [s, t];
+        }
 
-    const s = (c1 * b2 - c2 * b1) / denom;
-    const t = (a1 * c2 - a2 * c1) / denom;
-
-    if (
-        -eps.param <= s &&
-        s <= 1 + eps.param &&
-        -eps.param <= t &&
-        t <= 1 + eps.param
-    ) {
-        return [s, t];
-    }
-
-    return null;
-}
+        return null;
+    };
+})();
 
 export function lineSegmentsIntersect(
     seg1: LineSegment,

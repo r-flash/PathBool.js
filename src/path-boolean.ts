@@ -3,6 +3,8 @@
  *
  * SPDX-License-Identifier: MIT
  */
+import { vec2 } from "gl-matrix";
+
 import { QuadTree } from "./QuadTree";
 import { assertCondition, assertDefined, assertEqual } from "./assert";
 import {
@@ -42,7 +44,13 @@ import {
     splitCubicSegmentAt,
     splitSegmentAt,
 } from "./primitives/PathSegment";
-import { createVector, Vector, vectorsEqual } from "./primitives/Vector";
+import {
+    crossProduct,
+    vectorDistance,
+    createVector,
+    Vector,
+    vectorsEqual,
+} from "./primitives/Vector";
 import { segmentArea } from "./primitives/segment-area";
 import { countIf, memoizeWeak } from "./util/generic";
 import { map } from "./util/iterators";
@@ -230,7 +238,7 @@ function normalizeInputEndpoints(edges: InputEdge[], eps: Epsilons) {
     for (const { seg } of edges) {
         const a = getStartPoint(seg),
             b = getEndPoint(seg);
-        const length = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        const length = vectorDistance(a, b);
         // Retain deliberately short input edges; numerical copies of one
         // endpoint must not reduce the entire neighborhood to a zero radius.
         const localScale = Math.max(
@@ -268,7 +276,7 @@ function normalizeInputEndpoints(edges: InputEdge[], eps: Epsilons) {
         let closest: Point | undefined,
             distance = radius(point);
         for (const p of tree.find(boundingBoxAroundPoint(point, distance))) {
-            const d = Math.hypot(point[0] - p.point[0], point[1] - p.point[1]);
+            const d = vectorDistance(point, p.point);
             if (d === 0 || d < Math.min(distance, p.radius)) {
                 closest = p;
                 distance = d;
@@ -461,7 +469,7 @@ function splitAtIntersections(edges: InputEdge[], eps: Epsilons) {
                 );
                 if (DEV_ASSERTS)
                     assertCondition(
-                        Math.hypot(p[0] - q[0], p[1] - q[1]) <= eps.point,
+                        vectorDistance(p, q) <= eps.point,
                         "Intersection parameters do not resolve a common point",
                     );
                 const event: IntersectionEvent = {
@@ -948,8 +956,8 @@ const getIncidenceAngle = (() => {
         if (t0 === 0 && (seg[0] === "C" || seg[0] === "Q")) {
             const points = seg.slice(1) as Vector[];
             for (const point of points.slice(1)) {
-                const dx = point[0] - points[0][0],
-                    dy = point[1] - points[0][1];
+                vec2.sub(tangent, point, points[0]);
+                const [dx, dy] = tangent;
                 if (dx !== 0 || dy !== 0) return Math.atan2(dy, dx);
             }
         }
@@ -958,8 +966,8 @@ const getIncidenceAngle = (() => {
         for (;;) {
             const tNext = Math.min(1, t0 + dt);
             samplePathSegmentAtInto(seg, tNext, pNext);
-            const dx = pNext[0] - p0[0],
-                dy = pNext[1] - p0[1];
+            vec2.sub(tangent, pNext, p0);
+            const [dx, dy] = tangent;
             if (dx !== 0 || dy !== 0) return Math.atan2(dy, dx);
             if (tNext === 1) return 0;
             dt *= 2;
@@ -972,73 +980,79 @@ const getIncidenceAngle = (() => {
 // the left. This also resolves third-order contacts that tangent sampling
 // rounds to a tie. A purely tangential difference needs reparametrization;
 // return zero so the caller can compare curvature at equal arc length.
-function compareBezierDeparture(a: MinorGraphEdge, b: MinorGraphEdge): number {
-    const sa = a.segments[0],
-        sb = b.segments[0];
-    if (sa[0] === "A" || sa[0] !== sb[0]) return 0;
-    const pa = sa.slice(1) as Vector[],
-        pb = sb.slice(1) as Vector[];
-    if (pa[0][0] !== pb[0][0] || pa[0][1] !== pb[0][1]) return 0;
-    let tangent: Vector | undefined;
-    for (let i = 1; i < pa.length; i++) {
-        if (pa[i][0] !== pb[i][0] || pa[i][1] !== pb[i][1]) {
-            if (!tangent) return 0;
-            return (
-                tangent[0] * (pa[i][1] - pb[i][1]) -
-                tangent[1] * (pa[i][0] - pb[i][0])
-            );
+const compareBezierDeparture = (() => {
+    const tangent = createVector();
+    const delta = createVector();
+    return function compareBezierDeparture(
+        a: MinorGraphEdge,
+        b: MinorGraphEdge,
+    ): number {
+        const sa = a.segments[0],
+            sb = b.segments[0];
+        if (sa[0] === "A" || sa[0] !== sb[0]) return 0;
+        const pa = sa.slice(1) as Vector[],
+            pb = sb.slice(1) as Vector[];
+        if (pa[0][0] !== pb[0][0] || pa[0][1] !== pb[0][1]) return 0;
+        vec2.zero(tangent);
+        for (let i = 1; i < pa.length; i++) {
+            if (!vec2.exactEquals(pa[i], pb[i])) {
+                vec2.sub(delta, pa[i], pb[i]);
+                return crossProduct(tangent, delta);
+            }
+            if (tangent[0] === 0 && tangent[1] === 0)
+                vec2.sub(tangent, pa[i], pa[0]);
         }
-        const dx = pa[i][0] - pa[0][0],
-            dy = pa[i][1] - pa[0][1];
-        if (!tangent && (dx !== 0 || dy !== 0)) tangent = [dx, dy];
-    }
-    return 0;
-}
+        return 0;
+    };
+})();
 
-function bezierCurvature(edge: MinorGraphEdge) {
-    const seg = edge.segments[0];
-    if (seg[0] !== "C" && seg[0] !== "Q") return undefined;
-    const p = seg.slice(1) as Vector[];
-    const n = p.length - 1;
-    const d = p
-        .slice(1)
-        .map((q, i) => [q[0] - p[i][0], q[1] - p[i][1]] as Vector);
-    const v = d[0].map((x) => n * x) as Vector;
-    const a = [
-        n * (n - 1) * (d[1][0] - d[0][0]),
-        n * (n - 1) * (d[1][1] - d[0][1]),
-    ] as Vector;
-    const j =
-        n === 3
-            ? ([
-                  6 * (d[2][0] - 2 * d[1][0] + d[0][0]),
-                  6 * (d[2][1] - 2 * d[1][1] + d[0][1]),
-              ] as Vector)
-            : ([0, 0] as Vector);
-    const cross = (a: Vector, b: Vector) => a[0] * b[1] - a[1] * b[0];
-    const speed = Math.hypot(...v),
-        speed2 = speed * speed;
-    if (speed === 0) return undefined;
-    const va = cross(v, a),
-        dot = v[0] * a[0] + v[1] * a[1];
-    const curvature = va / (speed2 * speed);
-    const derivative =
-        (cross(v, j) * speed2 - 3 * va * dot) / (speed2 * speed2 * speed2);
-    // Propagate coordinate roundoff through the endpoint derivatives. This
-    // separates equal curvature with unequal curvature derivative without
-    // letting the last bits of a subdivided control point decide the order.
-    const error = 64 * Number.EPSILON * Math.max(...p.flat().map(Math.abs));
-    const acceleration = Math.hypot(...a),
-        jerk = Math.hypot(...j);
-    const curvatureError = (error * (1 + acceleration / speed)) / speed2;
-    const derivativeError =
-        (error *
-            (1 +
-                (acceleration + jerk) / speed +
-                (acceleration * acceleration) / speed2)) /
-        (speed2 * speed);
-    return { curvature, derivative, curvatureError, derivativeError };
-}
+const bezierCurvature = (() => {
+    const d0 = createVector();
+    const d1 = createVector();
+    const v = createVector();
+    const a = createVector();
+    const j = createVector();
+    return function bezierCurvature(edge: MinorGraphEdge) {
+        const seg = edge.segments[0];
+        if (seg[0] !== "C" && seg[0] !== "Q") return undefined;
+        const p = seg.slice(1) as Vector[];
+        const n = p.length - 1;
+        vec2.sub(d0, p[1], p[0]);
+        vec2.sub(d1, p[2], p[1]);
+        vec2.scale(v, d0, n);
+        vec2.sub(a, d1, d0);
+        vec2.scale(a, a, n * (n - 1));
+        if (n === 3) {
+            vec2.sub(j, p[3], p[2]);
+            vec2.scaleAndAdd(j, j, d1, -2);
+            vec2.add(j, j, d0);
+            vec2.scale(j, j, 6);
+        } else vec2.zero(j);
+        const speed = Math.hypot(...v),
+            speed2 = speed * speed;
+        if (speed === 0) return undefined;
+        const va = crossProduct(v, a),
+            dot = vec2.dot(v, a);
+        const curvature = va / (speed2 * speed);
+        const derivative =
+            (crossProduct(v, j) * speed2 - 3 * va * dot) /
+            (speed2 * speed2 * speed2);
+        // Propagate coordinate roundoff through the endpoint derivatives. This
+        // separates equal curvature with unequal curvature derivative without
+        // letting the last bits of a subdivided control point decide the order.
+        const error = 64 * Number.EPSILON * Math.max(...p.flat().map(Math.abs));
+        const acceleration = Math.hypot(...a),
+            jerk = Math.hypot(...j);
+        const curvatureError = (error * (1 + acceleration / speed)) / speed2;
+        const derivativeError =
+            (error *
+                (1 +
+                    (acceleration + jerk) / speed +
+                    (acceleration * acceleration) / speed2)) /
+            (speed2 * speed);
+        return { curvature, derivative, curvatureError, derivativeError };
+    };
+})();
 
 // Starting the cyclic order in an empty sector keeps nearly equal tangents
 // together even when atan2 places them on opposite sides of its branch cut.

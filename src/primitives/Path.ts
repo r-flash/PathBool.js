@@ -3,14 +3,19 @@
  *
  * SPDX-License-Identifier: MIT
  */
+import { vec2 } from "gl-matrix";
+
 import { PathCommand, toAbsoluteCommands } from "./PathCommand";
 import { PathSegment } from "./PathSegment";
-import { Vector, vectorsEqual } from "./Vector";
+import { createVector, Vector, vectorsEqual } from "./Vector";
 
 export type Path = PathSegment[];
 
 function reflectControlPoint(point: Vector, controlPoint: Vector): Vector {
-    return [2 * point[0] - controlPoint[0], 2 * point[1] - controlPoint[1]];
+    const reflected = createVector();
+    vec2.scale(reflected, point, 2);
+    vec2.sub(reflected, reflected, controlPoint);
+    return reflected;
 }
 
 export function* pathFromCommands(

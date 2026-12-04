@@ -15,7 +15,7 @@ import {
     extendBoundingBox,
     mergeBoundingBoxes,
 } from "./AABB";
-import { createVector, Vector, vectorsEqual } from "./Vector";
+import { crossProduct, createVector, Vector, vectorsEqual } from "./Vector";
 
 export type PathLineSegment = ["L", Vector, Vector];
 
@@ -85,23 +85,23 @@ function normalizeArcRotationDegrees(phi: number): number {
     return normalized;
 }
 
-function pointLineDistance(
-    p: Vector,
-    a: Vector,
-    b: Vector,
-    eps: number,
-): number {
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const lenSq = dx * dx + dy * dy;
-    if (lenSq <= eps * eps) {
-        const px = p[0] - a[0];
-        const py = p[1] - a[1];
-        return Math.hypot(px, py);
-    }
-    const cross = Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx);
-    return cross / Math.sqrt(lenSq);
-}
+const pointLineDistance = (() => {
+    const chord = createVector();
+    const offset = createVector();
+    return function pointLineDistance(
+        p: Vector,
+        a: Vector,
+        b: Vector,
+        eps: number,
+    ): number {
+        vec2.sub(chord, b, a);
+        vec2.sub(offset, p, a);
+        const lenSq = vec2.squaredLength(chord);
+        if (lenSq <= eps * eps) return Math.hypot(...offset);
+        const cross = Math.abs(crossProduct(offset, chord));
+        return cross / Math.sqrt(lenSq);
+    };
+})();
 
 // Collinearity does not imply linear parameterization or monotone traversal.
 // Sampling, derivatives, bounds and subdivision must retain Bezier controls.
@@ -111,11 +111,9 @@ export function isNearlyLinearSegment(
 ): boolean {
     const a = seg[1];
     const b = getEndPoint(seg);
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
     // A closed cubic can enclose area. When its chord has negligible length,
     // pointLineDistance measures each control’s distance from the start.
-    const chordIsDegenerate = dx * dx + dy * dy <= eps * eps;
+    const chordIsDegenerate = vec2.squaredDistance(a, b) <= eps * eps;
 
     switch (seg[0]) {
         case "L":
@@ -162,72 +160,75 @@ export function isNearlyLinearSegment(
  whose radii are merely too small for its chord is instead grown to fit by
  F.6.6 and is not degenerate at all.
 */
-export function lineariseDegenerateSegment(
-    seg: PathSegment,
-    eps: number,
-): PathSegment {
-    const a = seg[1];
-    const b = getEndPoint(seg);
+export const lineariseDegenerateSegment = (() => {
+    const chord = createVector();
+    const offset = createVector();
+    return function lineariseDegenerateSegment(
+        seg: PathSegment,
+        eps: number,
+    ): PathSegment {
+        const a = seg[1];
+        const b = getEndPoint(seg);
 
-    if (seg[0] === "A") {
-        const degenerateRadii =
-            !isFiniteNumber(seg[2]) ||
-            !isFiniteNumber(seg[3]) ||
-            seg[2] === 0 ||
-            seg[3] === 0;
-        return degenerateRadii ? ["L", a, b] : normalizeArcSegment(seg);
-    }
+        if (seg[0] === "A") {
+            const degenerateRadii =
+                !isFiniteNumber(seg[2]) ||
+                !isFiniteNumber(seg[3]) ||
+                seg[2] === 0 ||
+                seg[3] === 0;
+            return degenerateRadii ? ["L", a, b] : normalizeArcSegment(seg);
+        }
 
-    if (seg[0] !== "C" && seg[0] !== "Q") return seg;
+        if (seg[0] !== "C" && seg[0] !== "Q") return seg;
 
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const chordSq = dx * dx + dy * dy;
-    if (dx === 0 && dy === 0) {
-        // A closed quadratic always retraces a line. A closed cubic does too
-        // when both controls lie on the same line through its start. Such a
-        // segment contributes no winding, but leaving it as a curve can create
-        // a face with no interior. Use the farther control to define the line:
-        // the endpoint chord has no direction, and either control may equal a.
-        if (seg[0] === "Q") return ["L", a, b];
-        const distSq = (p: Vector) => (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2;
-        const [far, near] =
-            distSq(seg[2]) >= distSq(seg[3])
-                ? [seg[2], seg[3]]
-                : [seg[3], seg[2]];
-        if (
-            pointLineDistance(near, a, far, NEARLY_LINEAR_EPS) <=
-            NEARLY_LINEAR_EPS
-        ) {
+        vec2.sub(chord, b, a);
+        const chordSq = vec2.squaredLength(chord);
+        if (vec2.exactEquals(a, b)) {
+            // A closed quadratic always retraces a line. A closed cubic does too
+            // when both controls lie on the same line through its start. Such a
+            // segment contributes no winding, but leaving it as a curve can create
+            // a face with no interior. Use the farther control to define the line:
+            // the endpoint chord has no direction, and either control may equal a.
+            if (seg[0] === "Q") return ["L", a, b];
+            const distSq = (p: Vector) => vec2.squaredDistance(p, a);
+            const [far, near] =
+                distSq(seg[2]) >= distSq(seg[3])
+                    ? [seg[2], seg[3]]
+                    : [seg[3], seg[2]];
+            if (
+                pointLineDistance(near, a, far, NEARLY_LINEAR_EPS) <=
+                NEARLY_LINEAR_EPS
+            ) {
+                return ["L", a, b];
+            }
+            return seg;
+        }
+        // A short chord alone says nothing about the area enclosed by a curve.
+        if (chordSq <= eps * eps) return seg;
+
+        const along = (p: Vector) =>
+            vec2.dot(vec2.sub(offset, p, a), chord) / chordSq;
+        const slack = eps / Math.sqrt(chordSq);
+
+        if (seg[0] === "Q") {
+            if (pointLineDistance(seg[2], a, b, eps) > eps) return seg;
+            const t = along(seg[2]);
+            if (t < -slack || t > 1 + slack) return seg;
             return ["L", a, b];
         }
-        return seg;
-    }
-    // A short chord alone says nothing about the area enclosed by a curve.
-    if (chordSq <= eps * eps) return seg;
 
-    const along = (p: Vector) =>
-        ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / chordSq;
-    const slack = eps / Math.sqrt(chordSq);
-
-    if (seg[0] === "Q") {
-        if (pointLineDistance(seg[2], a, b, eps) > eps) return seg;
-        const t = along(seg[2]);
-        if (t < -slack || t > 1 + slack) return seg;
+        if (
+            pointLineDistance(seg[2], a, b, eps) > eps ||
+            pointLineDistance(seg[3], a, b, eps) > eps
+        ) {
+            return seg;
+        }
+        const t1 = along(seg[2]);
+        const t2 = along(seg[3]);
+        if (t1 < -slack || t2 - t1 < -slack || t2 > 1 + slack) return seg;
         return ["L", a, b];
-    }
-
-    if (
-        pointLineDistance(seg[2], a, b, eps) > eps ||
-        pointLineDistance(seg[3], a, b, eps) > eps
-    ) {
-        return seg;
-    }
-    const t1 = along(seg[2]);
-    const t2 = along(seg[3]);
-    if (t1 < -slack || t2 - t1 < -slack || t2 > 1 + slack) return seg;
-    return ["L", a, b];
-}
+    };
+})();
 
 export function normalizeArcSegment(seg: PathArcSegment): PathArcSegment {
     let rx = Math.abs(seg[2]);
@@ -255,15 +256,21 @@ export function normalizeArcSegment(seg: PathArcSegment): PathArcSegment {
     return ["A", seg[1], rx, ry, phi, seg[5], seg[6], seg[7]];
 }
 
-export function translateSegment(
-    seg: PathSegment,
-    dx: number,
-    dy: number,
-): PathSegment {
-    return seg.map((value) =>
-        Array.isArray(value) ? [value[0] + dx, value[1] + dy] : value,
-    ) as PathSegment;
-}
+export const translateSegment = (() => {
+    const offset = createVector();
+    return function translateSegment(
+        seg: PathSegment,
+        dx: number,
+        dy: number,
+    ): PathSegment {
+        vec2.set(offset, dx, dy);
+        return seg.map((value) =>
+            Array.isArray(value)
+                ? vec2.add(createVector(), value, offset)
+                : value,
+        ) as PathSegment;
+    };
+})();
 
 // SVG omits an arc with equal endpoints. A closed Bezier can still enclose area.
 export function isPointSegment(seg: PathSegment): boolean {
@@ -322,6 +329,11 @@ export const arcSegmentToCenter = (() => {
     const xy1Prime = createVector();
     const rotationMatrix = createMat2();
     const addend = createVector();
+    const centerPrime = createVector(),
+        radii = createVector(),
+        startDirection = createVector(),
+        endDirection = createVector();
+    const xAxis: Vector = [1, 0];
     const cxy = createVector();
 
     return function arcSegmentToCenter([
@@ -403,18 +415,18 @@ export const arcSegmentToCenter = (() => {
         mat2.transpose(rotationMatrix, rotationMatrix);
         vec2.add(addend, xy1, xy2);
         vec2.scale(addend, addend, 0.5);
-        vec2.transformMat2(cxy, [cxPrime, cyPrime], rotationMatrix);
+        vec2.set(centerPrime, cxPrime, cyPrime);
+        vec2.transformMat2(cxy, centerPrime, rotationMatrix);
         vec2.add(cxy, cxy, addend);
 
-        const vec1: Vector = [
-            (xy1Prime[0] - cxPrime) / rx,
-            (xy1Prime[1] - cyPrime) / ry,
-        ];
-        const theta1 = vectorAngle([1, 0], vec1);
-        let deltaTheta = vectorAngle(vec1, [
-            (-xy1Prime[0] - cxPrime) / rx,
-            (-xy1Prime[1] - cyPrime) / ry,
-        ]);
+        vec2.set(radii, rx, ry);
+        vec2.sub(startDirection, xy1Prime, centerPrime);
+        vec2.divide(startDirection, startDirection, radii);
+        vec2.negate(endDirection, xy1Prime);
+        vec2.sub(endDirection, endDirection, centerPrime);
+        vec2.divide(endDirection, endDirection, radii);
+        const theta1 = vectorAngle(xAxis, startDirection);
+        let deltaTheta = vectorAngle(startDirection, endDirection);
 
         if (!fS && deltaTheta > 0) {
             deltaTheta -= TAU;
@@ -553,7 +565,9 @@ export const samplePathSegmentAt = (() => {
 })();
 
 export const pathSegmentTangentAtInto = (() => {
-    const tmp = createVector();
+    const first = createVector(),
+        second = createVector(),
+        third = createVector();
 
     return function pathSegmentTangentAtInto(
         seg: PathSegment,
@@ -566,38 +580,27 @@ export const pathSegmentTangentAtInto = (() => {
         ) {
             const start = seg[1];
             const end = getEndPoint(seg);
-            out[0] = end[0] - start[0];
-            out[1] = end[1] - start[1];
+            vec2.sub(out, end, start);
             return out;
         }
 
         switch (seg[0]) {
-            case "Q": {
-                const p0 = seg[1];
-                const p1 = seg[2];
-                const p2 = seg[3];
-                const ax = p1[0] - p0[0];
-                const ay = p1[1] - p0[1];
-                const bx = p2[0] - p1[0];
-                const by = p2[1] - p1[1];
-                out[0] = 2 * ((1 - t) * ax + t * bx);
-                out[1] = 2 * ((1 - t) * ay + t * by);
-                return out;
-            }
+            case "Q":
             case "C": {
-                const p0 = seg[1];
-                const p1 = seg[2];
-                const p2 = seg[3];
-                const p3 = seg[4];
-                const ax = p1[0] - p0[0];
-                const ay = p1[1] - p0[1];
-                const bx = p2[0] - p1[0];
-                const by = p2[1] - p1[1];
-                const cx = p3[0] - p2[0];
-                const cy = p3[1] - p2[1];
+                vec2.sub(first, seg[2], seg[1]);
+                vec2.sub(second, seg[3], seg[2]);
                 const u = 1 - t;
-                out[0] = 3 * (u * u * ax + 2 * u * t * bx + t * t * cx);
-                out[1] = 3 * (u * u * ay + 2 * u * t * by + t * t * cy);
+                if (seg[0] === "Q") {
+                    vec2.scale(out, first, u);
+                    vec2.scaleAndAdd(out, out, second, t);
+                    vec2.scale(out, out, 2);
+                } else {
+                    vec2.sub(third, seg[4], seg[3]);
+                    vec2.scale(out, first, u * u);
+                    vec2.scaleAndAdd(out, out, second, 2 * u * t);
+                    vec2.scaleAndAdd(out, out, third, t * t);
+                    vec2.scale(out, out, 3);
+                }
                 return out;
             }
             case "A": {
@@ -605,8 +608,7 @@ export const pathSegmentTangentAtInto = (() => {
                     normalizeArcSegment(seg),
                 );
                 if (!centerParametrization) {
-                    out[0] = seg[7][0] - seg[1][0];
-                    out[1] = seg[7][1] - seg[1][1];
+                    vec2.sub(out, seg[7], seg[1]);
                     return out;
                 }
                 const { deltaTheta, phi, theta1, rx, ry } =
@@ -616,10 +618,11 @@ export const pathSegmentTangentAtInto = (() => {
                 const sinPhi = Math.sin(deg2rad(phi));
                 const dx = -rx * Math.sin(theta) * deltaTheta;
                 const dy = ry * Math.cos(theta) * deltaTheta;
-                tmp[0] = cosPhi * dx - sinPhi * dy;
-                tmp[1] = sinPhi * dx + cosPhi * dy;
-                out[0] = tmp[0];
-                out[1] = tmp[1];
+                vec2.set(
+                    out,
+                    cosPhi * dx - sinPhi * dy,
+                    sinPhi * dx + cosPhi * dy,
+                );
                 return out;
             }
         }

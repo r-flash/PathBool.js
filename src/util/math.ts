@@ -5,6 +5,8 @@
  */
 import { vec2 } from "gl-matrix";
 
+import { crossProduct } from "../primitives/Vector";
+
 export const TAU = 2 * Math.PI;
 
 export function linMap(
@@ -29,7 +31,7 @@ export function deg2rad(deg: number) {
 // a common scale. atan2 preserves its sign and resolves small angles
 // between nearly parallel vectors during repeated arc subdivision.
 export function vectorAngle(u: [number, number], v: [number, number]) {
-    return Math.atan2(u[0] * v[1] - u[1] * v[0], vec2.dot(u, v));
+    return Math.atan2(crossProduct(u, v), vec2.dot(u, v));
 }
 
 function quadraticRoots(a: number, b: number, c: number): number[] {

@@ -1,6 +1,6 @@
 import { Epsilons } from "../config";
 import { arcSegmentToCenter, PathSegment } from "../primitives/PathSegment";
-import { Vector } from "../primitives/Vector";
+import { vectorDistance, Vector } from "../primitives/Vector";
 
 // A dimensionless parameter interval is not a geometric distance. Bound
 // |P'| so discarding this much parameter cannot discard more than eps.point
@@ -12,17 +12,13 @@ export function parameterTolerance(seg: PathSegment, eps: Epsilons): number {
         const arc = arcSegmentToCenter(seg);
         speed = arc
             ? Math.abs(arc.deltaTheta) * Math.max(arc.rx, arc.ry)
-            : Math.hypot(seg[7][0] - seg[1][0], seg[7][1] - seg[1][1]);
+            : vectorDistance(seg[7], seg[1]);
     } else {
         const points = seg.slice(1) as Vector[];
         speed =
             (points.length - 1) *
             Math.max(
-                ...points
-                    .slice(1)
-                    .map((p, i) =>
-                        Math.hypot(p[0] - points[i][0], p[1] - points[i][1]),
-                    ),
+                ...points.slice(1).map((p, i) => vectorDistance(p, points[i])),
             );
     }
     return Math.min(eps.param, eps.point / speed);

@@ -3,6 +3,8 @@
  *
  * SPDX-License-Identifier: MIT
  */
+import { vec2 } from "gl-matrix";
+
 import { Epsilons, NEARLY_LINEAR_EPS } from "../config";
 import {
     AABB,
@@ -22,7 +24,13 @@ import {
     pathSegmentTangentAtInto,
     splitSegmentAt,
 } from "../primitives/PathSegment";
-import { createVector, Vector, vectorsEqual } from "../primitives/Vector";
+import {
+    crossProduct,
+    vectorDistance,
+    createVector,
+    Vector,
+    vectorsEqual,
+} from "../primitives/Vector";
 import { deg2rad, lerp } from "../util/math";
 import { circularArcIntersection } from "./circular-arcs";
 import { lineBezierIntersection } from "./line-bezier";
@@ -37,45 +45,54 @@ type IntersectionSegment = {
     boundingBox: AABB;
 };
 
-function hasAtMostOneCrossing(a: PathSegment, b: PathSegment): boolean {
-    const differences = (seg: PathSegment) => {
-        const points = seg.slice(1) as Vector[];
-        return points
-            .slice(1)
-            .map((p, i) => [p[0] - points[i][0], p[1] - points[i][1]] as Vector)
-            .filter((v) => v[0] !== 0 || v[1] !== 0);
-    };
-    const da = differences(a),
-        db = differences(b);
-    if (!da.length || !db.length) return false;
-    const monotone = (d: Vector[], axis: number) =>
-        d.every((v) => v[axis] > 0) || d.every((v) => v[axis] < 0);
-    if (![0, 1].some((axis) => monotone(da, axis) && monotone(db, axis)))
-        return false;
-    // Bezier derivatives lie in the convex hull of these control differences.
-    // A shared monotone coordinate makes both curves graphs. Disjoint slope
-    // ranges make their difference monotone, so it has at most one zero.
-    let sign = 0;
-    for (const u of da)
-        for (const v of db) {
-            const p = u[0] * v[1],
-                q = u[1] * v[0],
-                cross = p - q;
-            // Cover the short subtraction/product dependency chain; a determinant
-            // indistinguishable from zero cannot certify separate tangent ranges.
-            if (
-                !Number.isFinite(cross) ||
-                Math.abs(cross) <=
-                    8 * Number.EPSILON * (Math.abs(p) + Math.abs(q)) +
-                        Number.MIN_VALUE
-            )
-                return false;
-            const next = Math.sign(cross);
-            if (sign && sign !== next) return false;
-            sign = next;
+const hasAtMostOneCrossing = (() => {
+    const first = [createVector(), createVector(), createVector()];
+    const second = [createVector(), createVector(), createVector()];
+    function differences(seg: PathSegment, scratch: Vector[]) {
+        const active: Vector[] = [];
+        for (let i = 2; i < seg.length; i++) {
+            const delta = scratch[i - 2];
+            vec2.sub(delta, seg[i] as Vector, seg[i - 1] as Vector);
+            if (delta[0] !== 0 || delta[1] !== 0) active.push(delta);
         }
-    return true;
-}
+        return active;
+    }
+    return function hasAtMostOneCrossing(
+        a: PathSegment,
+        b: PathSegment,
+    ): boolean {
+        const da = differences(a, first),
+            db = differences(b, second);
+        if (!da.length || !db.length) return false;
+        const monotone = (d: Vector[], axis: number) =>
+            d.every((v) => v[axis] > 0) || d.every((v) => v[axis] < 0);
+        if (![0, 1].some((axis) => monotone(da, axis) && monotone(db, axis)))
+            return false;
+        // Bezier derivatives lie in the convex hull of these control differences.
+        // A shared monotone coordinate makes both curves graphs. Disjoint slope
+        // ranges make their difference monotone, so it has at most one zero.
+        let sign = 0;
+        for (const u of da)
+            for (const v of db) {
+                const p = u[0] * v[1],
+                    q = u[1] * v[0],
+                    cross = p - q;
+                // Cover the short subtraction/product dependency chain; a determinant
+                // indistinguishable from zero cannot certify separate tangent ranges.
+                if (
+                    !Number.isFinite(cross) ||
+                    Math.abs(cross) <=
+                        8 * Number.EPSILON * (Math.abs(p) + Math.abs(q)) +
+                            Number.MIN_VALUE
+                )
+                    return false;
+                const next = Math.sign(cross);
+                if (sign && sign !== next) return false;
+                sign = next;
+            }
+        return true;
+    };
+})();
 
 function subdivideIntersectionSegment(
     intSeg: IntersectionSegment,
@@ -158,27 +175,31 @@ export function segmentsEqual(
     return true;
 }
 
-function lineSegmentsCollinear(
-    a: [Vector, Vector],
-    b: [Vector, Vector],
-    eps: number,
-): boolean {
-    // Parallel directions alone do not establish collinearity; nor is a
-    // normalized dot product exactly one for every truly parallel pair.
-    // Bound the perpendicular displacement of both endpoints, symmetrically.
-    const onLine = (line: [Vector, Vector], points: [Vector, Vector]) => {
-        const dx = line[1][0] - line[0][0],
-            dy = line[1][1] - line[0][1];
-        const length = Math.hypot(dx, dy);
-        if (length === 0) return false;
-        return points.every(
-            (p) =>
-                Math.abs(dx * (p[1] - line[0][1]) - dy * (p[0] - line[0][0])) <=
-                eps * length,
-        );
+const lineSegmentsCollinear = (() => {
+    const direction = createVector();
+    const offset = createVector();
+    return function lineSegmentsCollinear(
+        a: [Vector, Vector],
+        b: [Vector, Vector],
+        eps: number,
+    ): boolean {
+        // Parallel directions alone do not establish collinearity; nor is a
+        // normalized dot product exactly one for every truly parallel pair.
+        // Bound the perpendicular displacement of both endpoints, symmetrically.
+        const onLine = (line: [Vector, Vector], points: [Vector, Vector]) => {
+            vec2.sub(direction, line[1], line[0]);
+            const length = Math.hypot(...direction);
+            if (length === 0) return false;
+            return points.every((p) => {
+                vec2.sub(offset, p, line[0]);
+                return (
+                    Math.abs(crossProduct(direction, offset)) <= eps * length
+                );
+            });
+        };
+        return onLine(a, b) && onLine(b, a);
     };
-    return onLine(a, b) && onLine(b, a);
-}
+})();
 
 function collinearLineSegmentIntersection(
     a: [Vector, Vector],
@@ -220,48 +241,51 @@ const SEPARATION_SAMPLES = 8;
 // straight line in parameter space can miss a second, shallow crossing.
 // This includes arcs: chord fractions are only initial parameter estimates,
 // especially for a flat Bezier whose speed along the chord is not constant.
-function refineRoot(
-    seg0: PathSegment,
-    seg1: PathSegment,
-    initial: Candidate,
-): Candidate {
-    let best = initial;
-    const roundoff =
-        32 *
-        Number.EPSILON *
-        (segmentCoordinateScale(seg0) + segmentCoordinateScale(seg1));
-    const a = createVector(),
-        b = createVector();
-    for (;;) {
-        const p = samplePathSegmentAt(seg0, best.t0),
-            q = samplePathSegmentAt(seg1, best.t1);
-        pathSegmentTangentAtInto(seg0, best.t0, a);
-        pathSegmentTangentAtInto(seg1, best.t1, b);
-        const det = a[0] * b[1] - a[1] * b[0];
-        if (det === 0 || best.gap <= roundoff) return best;
-        const fx = p[0] - q[0],
-            fy = p[1] - q[1];
-        const dt0 = -(fx * b[1] - fy * b[0]) / det,
-            dt1 = -(fx * a[1] - fy * a[0]) / det;
-        if (!Number.isFinite(dt0) || !Number.isFinite(dt1)) return best;
-        let step = 1;
+const refineRoot = (() => {
+    const a = createVector();
+    const b = createVector();
+    const residual = createVector();
+    return function refineRoot(
+        seg0: PathSegment,
+        seg1: PathSegment,
+        initial: Candidate,
+    ): Candidate {
+        let best = initial;
+        const roundoff =
+            32 *
+            Number.EPSILON *
+            (segmentCoordinateScale(seg0) + segmentCoordinateScale(seg1));
+
         for (;;) {
-            const t0 = Math.max(0, Math.min(1, best.t0 + step * dt0));
-            const t1 = Math.max(0, Math.min(1, best.t1 + step * dt1));
-            if (t0 === best.t0 && t1 === best.t1) return best;
-            const p = samplePathSegmentAt(seg0, t0),
-                q = samplePathSegmentAt(seg1, t1);
-            const gap = Math.hypot(p[0] - q[0], p[1] - q[1]);
-            if (gap < best.gap) {
-                const improvement = best.gap - gap;
-                best = { t0, t1, gap };
-                if (improvement <= roundoff) return best;
-                break;
+            const p = samplePathSegmentAt(seg0, best.t0),
+                q = samplePathSegmentAt(seg1, best.t1);
+            pathSegmentTangentAtInto(seg0, best.t0, a);
+            pathSegmentTangentAtInto(seg1, best.t1, b);
+            const det = crossProduct(a, b);
+            if (det === 0 || best.gap <= roundoff) return best;
+            vec2.sub(residual, p, q);
+            const dt0 = -crossProduct(residual, b) / det,
+                dt1 = -crossProduct(residual, a) / det;
+            if (!Number.isFinite(dt0) || !Number.isFinite(dt1)) return best;
+            let step = 1;
+            for (;;) {
+                const t0 = Math.max(0, Math.min(1, best.t0 + step * dt0));
+                const t1 = Math.max(0, Math.min(1, best.t1 + step * dt1));
+                if (t0 === best.t0 && t1 === best.t1) return best;
+                const p = samplePathSegmentAt(seg0, t0),
+                    q = samplePathSegmentAt(seg1, t1);
+                const gap = vectorDistance(p, q);
+                if (gap < best.gap) {
+                    const improvement = best.gap - gap;
+                    best = { t0, t1, gap };
+                    if (improvement <= roundoff) return best;
+                    break;
+                }
+                step /= 2;
             }
-            step /= 2;
         }
-    }
-}
+    };
+})();
 
 function segmentCoordinateScale(seg: PathSegment): number {
     let scale =
@@ -272,39 +296,42 @@ function segmentCoordinateScale(seg: PathSegment): number {
     return scale;
 }
 
-function rootUncertainty(
-    seg0: PathSegment,
-    seg1: PathSegment,
-    candidate: Candidate,
-): [number, number] {
-    // The polynomial rounding estimate excludes ellipse reconstruction and
-    // trigonometry. For arcs, staysTogether compares sampled distances alone.
-    if (seg0[0] === "A" || seg1[0] === "A") return [Infinity, Infinity];
-    const a = createVector(),
-        b = createVector();
-    pathSegmentTangentAtInto(seg0, candidate.t0, a);
-    pathSegmentTangentAtInto(seg1, candidate.t1, b);
-    const determinant = Math.abs(a[0] * b[1] - a[1] * b[0]);
-    if (determinant === 0) return [Infinity, Infinity];
-    // Sampling and tangent evaluation each have a short arithmetic dependency
-    // chain. Propagate their rounding envelope through the inverse Jacobian;
-    // unlike a fixed angular threshold, this scales with the actual geometry.
-    const error =
-        candidate.gap +
-        32 *
-            Number.EPSILON *
-            (segmentCoordinateScale(seg0) + segmentCoordinateScale(seg1));
-    // Near a multiple root, the Newton correction underestimates parameter
-    // error by its multiplicity. Bezout bounds that multiplicity by the
-    // product of degrees (a conic for an ellipse, at most cubic for Beziers).
-    const degree = (seg: PathSegment) =>
-        seg[0] === "C" ? 3 : seg[0] === "L" ? 1 : 2;
-    const multiplicity = degree(seg0) * degree(seg1);
-    return [
-        (multiplicity * error * Math.hypot(...b)) / determinant,
-        (multiplicity * error * Math.hypot(...a)) / determinant,
-    ];
-}
+const rootUncertainty = (() => {
+    const a = createVector();
+    const b = createVector();
+    return function rootUncertainty(
+        seg0: PathSegment,
+        seg1: PathSegment,
+        candidate: Candidate,
+    ): [number, number] {
+        // The polynomial rounding estimate excludes ellipse reconstruction and
+        // trigonometry. For arcs, staysTogether compares sampled distances alone.
+        if (seg0[0] === "A" || seg1[0] === "A") return [Infinity, Infinity];
+
+        pathSegmentTangentAtInto(seg0, candidate.t0, a);
+        pathSegmentTangentAtInto(seg1, candidate.t1, b);
+        const determinant = Math.abs(crossProduct(a, b));
+        if (determinant === 0) return [Infinity, Infinity];
+        // Sampling and tangent evaluation each have a short arithmetic dependency
+        // chain. Propagate their rounding envelope through the inverse Jacobian;
+        // unlike a fixed angular threshold, this scales with the actual geometry.
+        const error =
+            candidate.gap +
+            32 *
+                Number.EPSILON *
+                (segmentCoordinateScale(seg0) + segmentCoordinateScale(seg1));
+        // Near a multiple root, the Newton correction underestimates parameter
+        // error by its multiplicity. Bezout bounds that multiplicity by the
+        // product of degrees (a conic for an ellipse, at most cubic for Beziers).
+        const degree = (seg: PathSegment) =>
+            seg[0] === "C" ? 3 : seg[0] === "L" ? 1 : 2;
+        const multiplicity = degree(seg0) * degree(seg1);
+        return [
+            (multiplicity * error * Math.hypot(...b)) / determinant,
+            (multiplicity * error * Math.hypot(...a)) / determinant,
+        ];
+    };
+})();
 
 function staysTogether(
     seg0: PathSegment,
@@ -324,7 +351,7 @@ function staysTogether(
         const s = k / SEPARATION_SAMPLES;
         const p = samplePathSegmentAt(seg0, lerp(a.t0, b.t0, s));
         const q = samplePathSegmentAt(seg1, lerp(a.t1, b.t1, s));
-        if (Math.hypot(p[0] - q[0], p[1] - q[1]) > eps.point) return false;
+        if (vectorDistance(p, q) > eps.point) return false;
     }
     return true;
 }
@@ -502,13 +529,13 @@ function overlapEnds(
 
     const a = samplePathSegmentAt(seg0, ends[0][0]);
     const b = samplePathSegmentAt(seg0, ends[1][0]);
-    if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= eps.point) return null;
+    if (vectorDistance(a, b) <= eps.point) return null;
 
     for (let k = 0; k <= OVERLAP_VERIFY_SAMPLES; k++) {
         const s = k / OVERLAP_VERIFY_SAMPLES;
         const p = samplePathSegmentAt(seg0, lerp(ends[0][0], ends[1][0], s));
         const q = samplePathSegmentAt(seg1, lerp(ends[0][1], ends[1][1], s));
-        if (Math.hypot(p[0] - q[0], p[1] - q[1]) > eps.point) return null;
+        if (vectorDistance(p, q) > eps.point) return null;
     }
 
     return ends;
@@ -569,7 +596,7 @@ function refineContact(
         const t1 = lerp(first.t1, last.t1, s);
         const p = samplePathSegmentAt(seg0, t0);
         const q = samplePathSegmentAt(seg1, t1);
-        return { t0, t1, gap: Math.hypot(p[0] - q[0], p[1] - q[1]) };
+        return { t0, t1, gap: vectorDistance(p, q) };
     };
 
     let lo = 0;
@@ -600,46 +627,56 @@ function refineContact(
         : [best.t0, best.t1];
 }
 
-function polynomialHullsOverlap(a: PathSegment, b: PathSegment): boolean {
-    const pa = a.slice(1) as Vector[],
-        pb = b.slice(1) as Vector[];
-    const origin = pa[0];
-    // A shared endpoint already witnesses a hull intersection.
-    for (const p of [pa[0], pa[pa.length - 1]])
-        for (const q of [pb[0], pb[pb.length - 1]])
-            if (p[0] === q[0] && p[1] === q[1]) return true;
-    const roundoff =
-        32 *
-        Number.EPSILON *
-        (segmentCoordinateScale(a) + segmentCoordinateScale(b));
-    // Any separating axis proves the convex control hulls disjoint. Testing
-    // every control-polygon pair includes every hull edge without constructing
-    // either hull; projection is relative to one point to avoid cancellation.
-    for (const polygon of [pa, pb])
-        for (let i = 0; i < polygon.length; i++)
-            for (let j = i + 1; j < polygon.length; j++) {
-                const dx = polygon[j][0] - polygon[i][0],
-                    dy = polygon[j][1] - polygon[i][1];
-                if (dx === 0 && dy === 0) continue;
-                let minA = Infinity,
-                    maxA = -Infinity,
-                    minB = Infinity,
-                    maxB = -Infinity;
-                for (const p of pa) {
-                    const v = dx * (p[1] - origin[1]) - dy * (p[0] - origin[0]);
-                    minA = Math.min(minA, v);
-                    maxA = Math.max(maxA, v);
+const polynomialHullsOverlap = (() => {
+    const direction = createVector();
+    const offset = createVector();
+    return function polynomialHullsOverlap(
+        a: PathSegment,
+        b: PathSegment,
+    ): boolean {
+        const pa = a.slice(1) as Vector[],
+            pb = b.slice(1) as Vector[];
+        const origin = pa[0];
+        // A shared endpoint already witnesses a hull intersection.
+        for (const p of [pa[0], pa[pa.length - 1]])
+            for (const q of [pb[0], pb[pb.length - 1]])
+                if (p[0] === q[0] && p[1] === q[1]) return true;
+        const roundoff =
+            32 *
+            Number.EPSILON *
+            (segmentCoordinateScale(a) + segmentCoordinateScale(b));
+        // Any separating axis proves the convex control hulls disjoint. Testing
+        // every control-polygon pair includes every hull edge without constructing
+        // either hull; projection is relative to one point to avoid cancellation.
+        for (const polygon of [pa, pb])
+            for (let i = 0; i < polygon.length; i++)
+                for (let j = i + 1; j < polygon.length; j++) {
+                    vec2.sub(direction, polygon[j], polygon[i]);
+                    const [dx, dy] = direction;
+                    if (dx === 0 && dy === 0) continue;
+                    let minA = Infinity,
+                        maxA = -Infinity,
+                        minB = Infinity,
+                        maxB = -Infinity;
+                    for (const p of pa) {
+                        vec2.sub(offset, p, origin);
+                        const v = crossProduct(direction, offset);
+                        minA = Math.min(minA, v);
+                        maxA = Math.max(maxA, v);
+                    }
+                    for (const p of pb) {
+                        vec2.sub(offset, p, origin);
+                        const v = crossProduct(direction, offset);
+                        minB = Math.min(minB, v);
+                        maxB = Math.max(maxB, v);
+                    }
+                    const error = roundoff * Math.hypot(dx, dy);
+                    if (maxA < minB - error || maxB < minA - error)
+                        return false;
                 }
-                for (const p of pb) {
-                    const v = dx * (p[1] - origin[1]) - dy * (p[0] - origin[0]);
-                    minB = Math.min(minB, v);
-                    maxB = Math.max(maxB, v);
-                }
-                const error = roundoff * Math.hypot(dx, dy);
-                if (maxA < minB - error || maxB < minA - error) return false;
-            }
-    return true;
-}
+        return true;
+    };
+})();
 
 export function pathSegmentIntersection(
     a: PathSegment,
@@ -750,7 +787,7 @@ function intersectOrdered(
         candidates.push({
             t0,
             t1,
-            gap: Math.hypot(p[0] - q[0], p[1] - q[1]),
+            gap: vectorDistance(p, q),
         });
     }
 

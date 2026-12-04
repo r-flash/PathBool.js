@@ -3,7 +3,9 @@
  *
  * SPDX-License-Identifier: MIT
  */
-import { Vector } from "./Vector";
+import { vec2 } from "gl-matrix";
+
+import { createVector, Vector } from "./Vector";
 
 export type AbsolutePathCommand =
     | ["M", Vector]
@@ -35,6 +37,13 @@ export function* toAbsoluteCommands(
     commands: Iterable<PathCommand>,
 ): Iterable<AbsolutePathCommand> {
     let lastPoint: Vector = [0, 0];
+    const delta = createVector();
+    function relativePoint(x: number, y: number): Vector {
+        const point = createVector();
+        vec2.set(delta, x, y);
+        vec2.add(point, lastPoint, delta);
+        return point;
+    }
     let firstPoint = lastPoint;
 
     for (const cmd of commands) {
@@ -81,14 +90,11 @@ export function* toAbsoluteCommands(
                 yield ["L", lastPoint];
                 break;
             case "m":
-                lastPoint = firstPoint = [
-                    lastPoint[0] + cmd[1],
-                    lastPoint[1] + cmd[2],
-                ];
+                lastPoint = firstPoint = relativePoint(cmd[1], cmd[2]);
                 yield ["M", lastPoint];
                 break;
             case "l":
-                lastPoint = [lastPoint[0] + cmd[1], lastPoint[1] + cmd[2]];
+                lastPoint = relativePoint(cmd[1], cmd[2]);
                 yield ["L", lastPoint];
                 break;
             case "h":
@@ -102,42 +108,27 @@ export function* toAbsoluteCommands(
             case "c":
                 yield [
                     "C",
-                    [lastPoint[0] + cmd[1], lastPoint[1] + cmd[2]],
-                    [lastPoint[0] + cmd[3], lastPoint[1] + cmd[4]],
-                    (lastPoint = [
-                        lastPoint[0] + cmd[5],
-                        lastPoint[1] + cmd[6],
-                    ]),
+                    relativePoint(cmd[1], cmd[2]),
+                    relativePoint(cmd[3], cmd[4]),
+                    (lastPoint = relativePoint(cmd[5], cmd[6])),
                 ];
                 break;
             case "s":
                 yield [
                     "S",
-                    [lastPoint[0] + cmd[1], lastPoint[1] + cmd[2]],
-                    (lastPoint = [
-                        lastPoint[0] + cmd[3],
-                        lastPoint[1] + cmd[4],
-                    ]),
+                    relativePoint(cmd[1], cmd[2]),
+                    (lastPoint = relativePoint(cmd[3], cmd[4])),
                 ];
                 break;
             case "q":
                 yield [
                     "Q",
-                    [lastPoint[0] + cmd[1], lastPoint[1] + cmd[2]],
-                    (lastPoint = [
-                        lastPoint[0] + cmd[3],
-                        lastPoint[1] + cmd[4],
-                    ]),
+                    relativePoint(cmd[1], cmd[2]),
+                    (lastPoint = relativePoint(cmd[3], cmd[4])),
                 ];
                 break;
             case "t":
-                yield [
-                    "T",
-                    (lastPoint = [
-                        lastPoint[0] + cmd[1],
-                        lastPoint[1] + cmd[2],
-                    ]),
-                ];
+                yield ["T", (lastPoint = relativePoint(cmd[1], cmd[2]))];
                 break;
             case "a":
                 yield [
@@ -147,10 +138,7 @@ export function* toAbsoluteCommands(
                     cmd[3],
                     cmd[4],
                     cmd[5],
-                    (lastPoint = [
-                        lastPoint[0] + cmd[6],
-                        lastPoint[1] + cmd[7],
-                    ]),
+                    (lastPoint = relativePoint(cmd[6], cmd[7])),
                 ];
                 break;
         }
