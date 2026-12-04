@@ -2,7 +2,10 @@ import { expect, test } from "@jest/globals";
 
 import { EPS } from "../../src/config";
 import { pathSegmentIntersection } from "../../src/intersections/path-segment";
-import { PathSegment, samplePathSegmentAt } from "../../src/primitives/PathSegment";
+import {
+    PathSegment,
+    samplePathSegmentAt,
+} from "../../src/primitives/PathSegment";
 
 test("parallel diagonals on different lines do not overlap", () => {
     expect(

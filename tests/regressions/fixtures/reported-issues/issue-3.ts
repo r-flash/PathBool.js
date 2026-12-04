@@ -3,8 +3,8 @@
  *
  * SPDX-License-Identifier: MIT
  */
-import type { Vector } from "../../../../src/primitives/Vector";
 import type { Path } from "../../../../src/primitives/Path";
+import type { Vector } from "../../../../src/primitives/Vector";
 
 // Keep the raw segment arrays: SVG conversion would replace the independent
 // start points of the cubics and hide the endpoint residuals in the second case.
@@ -203,7 +203,6 @@ const slot: Vector[] = [
     [-72.25, 91.37500000000001],
 ];
 
-export const issue3PanelWithCuts = [panel, notch, slot].map(
-    (polygon): Path =>
-        polygon.map((start, i) => ["L", start, polygon[(i + 1) % polygon.length]]),
+export const issue3PanelWithCuts = [panel, notch, slot].map((polygon): Path =>
+    polygon.map((start, i) => ["L", start, polygon[(i + 1) % polygon.length]]),
 );

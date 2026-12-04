@@ -1,6 +1,9 @@
 import type { Path } from "../../../src/index";
 import type { PathSegment } from "../../../src/primitives/PathSegment";
-import { getEndPoint, getStartPoint } from "../../../src/primitives/PathSegment";
+import {
+    getEndPoint,
+    getStartPoint,
+} from "../../../src/primitives/PathSegment";
 import {
     checkComputationTime,
     readFixture,

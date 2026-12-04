@@ -216,7 +216,9 @@ test.each(
         const construct = () => computeDual(graph());
         if (value === "1") {
             expect(construct).toThrow(error);
-            expect(construct).toThrow(require("../../src/assert").AssertionError);
+            expect(construct).toThrow(
+                require("../../src/assert").AssertionError,
+            );
         } else expect(construct).not.toThrow();
     });
 });

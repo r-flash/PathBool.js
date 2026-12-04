@@ -162,15 +162,14 @@ test.each(binaryFolders)("$name $opName", async ({ dir, opName, op }) => {
     await fs.writeFile(`fuzzing/corpus/test-${digest}`, fuzzTestingStr);
 });
 
-const variadicFolders = globSync(
-    "tests/visual/fixtures/variadic/*/",
-).flatMap((dir) =>
-    Object.entries(symmetricOps).map(([opName, op]) => ({
-        name: path.basename(dir),
-        dir,
-        opName,
-        op,
-    })),
+const variadicFolders = globSync("tests/visual/fixtures/variadic/*/").flatMap(
+    (dir) =>
+        Object.entries(symmetricOps).map(([opName, op]) => ({
+            name: path.basename(dir),
+            dir,
+            opName,
+            op,
+        })),
 );
 
 test.each(variadicFolders)(

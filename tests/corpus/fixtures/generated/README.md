@@ -77,8 +77,8 @@ their own oracle.
 
 Three suites do, each with a different oracle and a different blind spot:
 
-| Suite                                 | Oracle                                                    | Sees                                                           | Misses                                                   |
-| ------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------- |
+| Suite                                    | Oracle                                                    | Sees                                                           | Misses                                                   |
+| ---------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------- |
 | `tests/corpus/corpus-structural.test.ts` | none — structure only                                     | crashes, hangs, non-finite output, open loops, non-determinism | anything that is well formed but wrong                   |
 | `tests/corpus/corpus-algebraic.test.ts`  | exact areas (Green's theorem), identities between results | sub-pixel errors, order dependence                             | output that is internally consistent but uniformly wrong |
 | `tests/corpus/corpus-raster.test.ts`     | resvg coverage masks combined with pixel arithmetic       | wrong regions, non-disjoint partitions                         | features thinner than a pixel                            |

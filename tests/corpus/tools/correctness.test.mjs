@@ -35,7 +35,10 @@ test("correctness runs snapshot helpers and reject stale resume results", () => 
             readFileSync(new URL("./process.cjs", import.meta.url)),
         );
         put("tests/corpus/tools/geometry.cjs", "exports.marker = 'original';");
-        put("tests/corpus/fixtures/generated/category/case/original.svg", "<svg/>");
+        put(
+            "tests/corpus/fixtures/generated/category/case/original.svg",
+            "<svg/>",
+        );
         const worker = `import geometry from "../../../tests/corpus/tools/geometry.cjs";
             process.on("message", job => process.send(job.tier === "catalog"
                 ? { failure: null, identities: ["identity"] }

@@ -8,10 +8,10 @@ import { Path } from "../../src/primitives/Path";
 import { samplePathSegmentAt } from "../../src/primitives/PathSegment";
 import { orientation } from "../../src/util/orientation";
 import { createOracle as algebraicOracle } from "../corpus/support/algebraic-oracle";
-import { originFor, signedArea } from "../support/area";
 import { OP_NAMES } from "../corpus/support/corpus";
 import { closeWorkers, isolated } from "../corpus/support/isolated";
 import { createOracle as structuralOracle } from "../corpus/support/structural-oracle";
+import { originFor, signedArea } from "../support/area";
 
 const root = "tests/regressions/fixtures/artworks";
 const inputs = (name: string): PathBooleanInput[] =>

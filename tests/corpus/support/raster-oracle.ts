@@ -3,14 +3,14 @@ import * as cheerio from "cheerio";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import type { Path } from "../../../src/index";
+import { signedArea, originFor } from "../../support/area";
 import {
     correctRadii,
     decode,
     translatedData,
     transform,
 } from "../tools/geometry.cjs";
-import type { Path } from "../../../src/index";
-import { signedArea, originFor } from "../../support/area";
 import {
     checkComputationTime,
     readFixture,
