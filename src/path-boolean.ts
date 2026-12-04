@@ -1070,12 +1070,12 @@ function compareDepartures(a: Departure, b: Departure): number {
         Math.abs(b.turn),
     );
     const diff = a.angle - b.angle;
-    // Straight departures have no curvature to break a tolerance
-    // tie. Compare their actual orientation, including directions
-    // whose atan2 values round to the same number.
+    // Use the determinant only to resolve an angular tie. Near a half
+    // turn, rounding the wrapped angles can put their difference on the
+    // other side of pi and reverse an otherwise unambiguous ordering.
     const sa = a.edge.segments[0],
         sb = b.edge.segments[0];
-    if (sa[0] === "L" && sb[0] === "L" && Math.abs(diff) < Math.PI) {
+    if (sa[0] === "L" && sb[0] === "L" && Math.abs(diff) <= ANGLE_MIN_DIFF) {
         const turn = orientation(sa[1], sa[2], sb[2]);
         if (turn) return -turn;
         return diff;

@@ -166,3 +166,16 @@ test.each(algebraicOracle(lib).IDENTITIES)(
         expect(await isolated(`${root}/bird`, "algebraic", name)).toBeNull();
     },
 );
+
+test("nearly opposite straight departures retain a planar cyclic order", () => {
+    const graph = new lib.PathBoolean(inputs("opposite-departures"));
+    expect(
+        graph.get(lib.PathBooleanOperation.Intersection)[0].length,
+    ).toBeGreaterThan(0);
+});
+
+test("production intersection covers the overlap at nearly opposite departures", async () => {
+    expect(
+        await isolated(`${root}/opposite-departures`, "raster", "intersection"),
+    ).toBeNull();
+});

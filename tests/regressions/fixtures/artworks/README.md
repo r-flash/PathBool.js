@@ -5,18 +5,19 @@ Hand-maintained reductions of pinned artwork inputs. `inputs.json` stores exact
 library output. `original.svg` renders the same input geometry without rounding.
 `case.json` retains exclusions for open-path cases. There is no blessed output.
 
-| Directory            | Source pair            | Failure preserved by the reduction                                                        |
-| -------------------- | ---------------------- | ----------------------------------------------------------------------------------------- |
-| `bird`               | `commons-160137822/03` | unrefined arc–cubic intersection; missing region and overlapping partitions               |
-| `collapsed`          | `commons-80539109/00`  | cubic controls collapse when restoring the coordinate offset                              |
-| `apollo-outer`       | `commons-80539109/02`  | distinct straight departures treated as tied                                              |
-| `apollo-planar`      | `commons-80539109/01`  | subdivided cubic becomes the same straight run as an incident line                        |
-| `michael`            | `commons-12810045/04`  | post-split endpoint snapping introduces unrepresented curved crossings                    |
-| `carol`              | `commons-12810057/04`  | rounded straight cubic pieces remain separate from line edges                             |
-| `slovenia`           | `commons-33026825/05`  | paired intersection cuts discarded independently near endpoints                           |
-| `spacehab`           | `commons-18722157/06`  | inconsistent splitting near overlapping line fragments                                    |
-| `spacehab-endpoints` | `commons-18722157/06`  | line endpoint coincidence incorrectly uses the stricter supporting-line overlap tolerance |
-| `sao-paulo`          | `commons-173486308/00` | distant coordinate frame obscures small curve contacts                                    |
+| Directory              | Source pair            | Failure preserved by the reduction                                                                           |
+| ---------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `bird`                 | `commons-160137822/03` | unrefined arc–cubic intersection; missing region and overlapping partitions                                  |
+| `collapsed`            | `commons-80539109/00`  | cubic controls collapse when restoring the coordinate offset                                                 |
+| `apollo-outer`         | `commons-80539109/02`  | distinct straight departures treated as tied                                                                 |
+| `apollo-planar`        | `commons-80539109/01`  | subdivided cubic becomes the same straight run as an incident line                                           |
+| `michael`              | `commons-12810045/04`  | post-split endpoint snapping introduces unrepresented curved crossings                                       |
+| `carol`                | `commons-12810057/04`  | rounded straight cubic pieces remain separate from line edges                                                |
+| `slovenia`             | `commons-33026825/05`  | paired intersection cuts discarded independently near endpoints                                              |
+| `spacehab`             | `commons-18722157/06`  | inconsistent splitting near overlapping line fragments                                                       |
+| `spacehab-endpoints`   | `commons-18722157/06`  | line endpoint coincidence incorrectly uses the stricter supporting-line overlap tolerance                    |
+| `sao-paulo`            | `commons-173486308/00` | distant coordinate frame obscures small curve contacts                                                       |
+| `opposite-departures`  | `commons-95373158/02`  | Straight edges almost half a turn apart were put in the wrong cyclic order.                                  |
 
 ## Jest reproductions
 
