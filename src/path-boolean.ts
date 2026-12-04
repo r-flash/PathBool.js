@@ -224,21 +224,22 @@ function withEndpoints(
 
 // Endpoint coincidence belongs to input normalization, before intersections.
 // Snapping already-split edges can create new crossings without splitting them.
-function normalizeInputEndpoints(
-    edges: InputEdge[],
-    eps: Epsilons,
-    extent: number,
-) {
+function normalizeInputEndpoints(edges: InputEdge[], eps: Epsilons) {
     const radii = new Map<number, Map<number, number>>();
     const radius = (p: Vector) => radii.get(p[0])?.get(p[1]) ?? eps.point;
-    const roundoff = 64 * Number.EPSILON * extent;
     for (const { seg } of edges) {
         const a = getStartPoint(seg),
             b = getEndPoint(seg);
         const length = Math.hypot(a[0] - b[0], a[1] - b[1]);
         // Retain deliberately short input edges; numerical copies of one
         // endpoint must not reduce the entire neighborhood to a zero radius.
-        if (length <= roundoff) continue;
+        const localScale = Math.max(
+            Math.abs(a[0]),
+            Math.abs(a[1]),
+            Math.abs(b[0]),
+            Math.abs(b[1]),
+        );
+        if (length <= 64 * Number.EPSILON * localScale) continue;
         for (const p of [a, b]) {
             let column = radii.get(p[0]);
             if (!column) radii.set(p[0], (column = new Map()));
@@ -1878,7 +1879,7 @@ export class PathBoolean {
 
         // Normalize input joins before intersecting curves. Converting straight
         // traversals to lines lets coincident pieces share one graph edge.
-        normalizeInputEndpoints(unsplitEdges, eps, extent);
+        normalizeInputEndpoints(unsplitEdges, eps);
         for (const edge of unsplitEdges) {
             edge.seg = lineariseDegenerateSegment(edge.seg, eps.point);
         }

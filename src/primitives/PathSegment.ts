@@ -368,7 +368,21 @@ export const arcSegmentToCenter = (() => {
         // lambda would inflate the corrected ellipse and displace its center.
         // The center calculation clamps a negative radicand caused by roundoff.
         const lambda = x1Prime2 / rx2 + y1Prime2 / ry2;
-        if (lambda > 1) {
+        if (!Number.isFinite(lambda)) {
+            // Form the corrected radii directly when squaring a tiny input
+            // radius underflows or the squared correction factor overflows.
+            const aspect = rx / ry;
+            rx = Math.hypot(
+                xy1Prime[0],
+                xy1Prime[1] === 0 ? 0 : xy1Prime[1] * aspect,
+            );
+            ry = Math.hypot(
+                xy1Prime[1],
+                xy1Prime[0] === 0 ? 0 : xy1Prime[0] / aspect,
+            );
+            rx2 = rx * rx;
+            ry2 = ry * ry;
+        } else if (lambda > 1) {
             const lambdaSqrt = Math.sqrt(lambda);
             rx *= lambdaSqrt;
             ry *= lambdaSqrt;

@@ -2,6 +2,7 @@ import { Epsilons } from "../config";
 import { PathSegment, samplePathSegmentAt } from "../primitives/PathSegment";
 import { Vector } from "../primitives/Vector";
 import { bezierExtrema } from "../util/math";
+import { orientation } from "../util/orientation";
 
 /** Isolate roots between derivative extrema; no subdivision contact grouping. */
 export function lineBezierIntersection(
@@ -22,8 +23,33 @@ export function lineBezierIntersection(
             ? 0
             : ux * (p[1] - line[1][1]) - uy * (p[0] - line[1][0]),
     );
-    // A curve lying on the line needs overlap handling, not isolated roots.
-    if (values.every((v) => v === 0)) return null;
+    const points = curve.slice(1) as Vector[];
+    const project = (p: Vector) =>
+        (ux * (p[0] - line[1][0]) + uy * (p[1] - line[1][1])) / length;
+    if (points.every((p) => orientation(line[1], line[2], p) === 0)) {
+        const axis = Math.abs(dx) >= Math.abs(dy) ? 0 : 1;
+        const controls = points.map(
+            (p) => (p[axis] - line[1][axis]) / (line[2][axis] - line[1][axis]),
+        );
+        const hits = new Map<number, number>();
+        for (const t of [0, ...bezierExtrema(controls), 1]) {
+            const s = project(samplePathSegmentAt(curve, t));
+            if (s >= 0 && s <= 1) hits.set(t, s);
+        }
+        for (const s of [0, 1])
+            for (const t of scalarRoots(controls.map((v) => v - s)))
+                hits.set(t, s);
+        return [...hits].sort(([a], [b]) => a - b).map(([t, s]) => [s, t]);
+    }
+    return scalarRoots(values).flatMap((t) => {
+        const s = project(samplePathSegmentAt(curve, t));
+        return s >= -eps.param && s <= 1 + eps.param
+            ? [[Math.max(0, Math.min(1, s)), t] as [number, number]]
+            : [];
+    });
+}
+
+function scalarRoots(values: number[]): number[] {
     const at = (t: number) => {
         const v = values.slice();
         for (let n = v.length - 1; n > 0; n--)
@@ -75,14 +101,5 @@ export function lineBezierIntersection(
         }
         roots.add(Math.abs(flo) <= Math.abs(fhi) ? lo : hi);
     }
-    return [...roots]
-        .sort((a, b) => a - b)
-        .flatMap((t) => {
-            const p = samplePathSegmentAt(curve, t);
-            const s =
-                (ux * (p[0] - line[1][0]) + uy * (p[1] - line[1][1])) / length;
-            return s >= -eps.param && s <= 1 + eps.param
-                ? [[Math.max(0, Math.min(1, s)), t] as [number, number]]
-                : [];
-        });
+    return [...roots].sort((a, b) => a - b);
 }

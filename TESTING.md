@@ -91,6 +91,7 @@ The following files are under [`tests/`](tests/):
 | `regressions/graph-regressions.test.ts` | Shallow crossings, short edges between nearby intersections, and contacts with matching endpoint derivatives preserve partition areas and orientation. |
 | `unit/line-contacts.test.ts` | Parallel lines, endpoint crossings, stationary contacts and nearly tangent circular arcs retain distinct intersections. |
 | `unit/segment-area.test.ts` | Analytic face areas remain accurate for curved boundaries, translated thin regions and short arcs. |
+| `regressions/release-geometry.test.ts` | A distant disjoint input preserves a small face, tiny arc radii produce a finite semicircle, and a line overlapping a quadratic returns parameters on the original curve. |
 | `regressions/mixed-scale.test.ts` | Crossings near the endpoint of a long segment survive splitting; output coordinate restoration preserves thin-region winding; a retained fuzz input preserves valid path connectivity. |
 | `visual/partition-render.test.ts` | Visual partition checks ignore path painting order while detecting missing internal boundaries. |
 | `unit/intersection-grouping.test.ts` | Duplicate reports of one crossing are merged; nearby distinct crossings stay separate. |
