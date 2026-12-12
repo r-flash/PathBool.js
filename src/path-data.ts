@@ -74,8 +74,14 @@ export function* commandsFromPathData(d: string): Iterable<PathCommand> {
             );
         }
 
+        const value = Number(match[1]);
+        if (!Number.isFinite(value)) {
+            throw new Error(
+                `Invalid path data. Expected a finite number at index ${i}.`,
+            );
+        }
         i = reFloat.lastIndex;
-        return Number(match[1]);
+        return value;
     }
 
     function getBool() {
