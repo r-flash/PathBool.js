@@ -1085,8 +1085,8 @@ const arcSegmentToCenter = (() => {
         sub(xy1Prime, xy1, xy2);
         scale(xy1Prime, xy1Prime, 0.5);
         transformMat2(xy1Prime, xy1Prime, rotationMatrix);
-        let rx2 = rx * rx;
-        let ry2 = ry * ry;
+        const rx2 = rx * rx;
+        const ry2 = ry * ry;
         const x1Prime2 = xy1Prime[0] * xy1Prime[0];
         const y1Prime2 = xy1Prime[1] * xy1Prime[1];
         // https://svgwg.org/svg2-draft/implnote.html#ArcCorrectionOutOfRangeRadii
@@ -1094,38 +1094,37 @@ const arcSegmentToCenter = (() => {
         ry = Math.abs(ry);
         // Apply SVG radius correction only when the chord is too long. Padding
         // lambda would inflate the corrected ellipse and displace its center.
-        // The center calculation clamps a negative radicand caused by roundoff.
         const lambda = x1Prime2 / rx2 + y1Prime2 / ry2;
+        // Corrected radii make the endpoints diametrically opposite. Their
+        // center offset is exactly zero; recomputing it from the rounded radii
+        // loses precision when subtracting nearly equal products.
+        set(centerPrime, 0, 0);
         if (!Number.isFinite(lambda)) {
+            if (xy1Prime[0] === 0 && xy1Prime[1] === 0)
+                return null;
             // Form the corrected radii directly when squaring a tiny input
             // radius underflows or the squared correction factor overflows.
             const aspect = rx / ry;
             rx = Math.hypot(xy1Prime[0], xy1Prime[1] === 0 ? 0 : xy1Prime[1] * aspect);
             ry = Math.hypot(xy1Prime[1], xy1Prime[0] === 0 ? 0 : xy1Prime[0] / aspect);
-            rx2 = rx * rx;
-            ry2 = ry * ry;
         }
         else if (lambda > 1) {
             const lambdaSqrt = Math.sqrt(lambda);
             rx *= lambdaSqrt;
             ry *= lambdaSqrt;
-            const lambdaAbs = Math.abs(lambda);
-            rx2 *= lambdaAbs;
-            ry2 *= lambdaAbs;
         }
-        const sign = fA === fS ? -1 : 1;
-        const denom = rx2 * y1Prime2 + ry2 * x1Prime2;
-        if (denom === 0)
-            return null;
-        const numer = rx2 * ry2 - rx2 * y1Prime2 - ry2 * x1Prime2;
-        const ratio = Math.max(0, numer / denom);
-        const multiplier = Math.sqrt(ratio);
-        const cxPrime = sign * multiplier * ((rx * xy1Prime[1]) / ry);
-        const cyPrime = sign * multiplier * ((-ry * xy1Prime[0]) / rx);
+        else {
+            const denom = rx2 * y1Prime2 + ry2 * x1Prime2;
+            if (denom === 0)
+                return null;
+            const numer = rx2 * ry2 - rx2 * y1Prime2 - ry2 * x1Prime2;
+            const sign = fA === fS ? -1 : 1;
+            const multiplier = sign * Math.sqrt(Math.max(0, numer / denom));
+            set(centerPrime, multiplier * ((rx * xy1Prime[1]) / ry), multiplier * ((-ry * xy1Prime[0]) / rx));
+        }
         transpose(rotationMatrix, rotationMatrix);
         add(addend, xy1, xy2);
         scale(addend, addend, 0.5);
-        set(centerPrime, cxPrime, cyPrime);
         transformMat2(cxy, centerPrime, rotationMatrix);
         add(cxy, cxy, addend);
         set(radii, rx, ry);
@@ -2255,10 +2254,58 @@ function overlapEnds(seg0, seg1, group, eps) {
     }
     return ends;
 }
-function groupCandidates(seg0, seg1, candidates, eps) {
-    if (candidates.length <= 1) {
-        return candidates.map((c) => [c.t0, c.t1]);
+// A shallow crossing can lie close to an exact shared endpoint. At the scale
+// of the full control polygons their residuals can round to the same value.
+// Recheck that cluster in coordinates measured from the join, on the short
+// portions containing the reports. Both parameters then increase away from
+// zero and the error bound reflects only the geometry being sampled.
+function resolveEndpointCluster(seg0, seg1, group, eps) {
+    if (seg0[0] === "A" || seg1[0] === "A")
+        return null;
+    const endpoint = group.find((c) => (c.t0 === 0 || c.t0 === 1) &&
+        (c.t1 === 0 || c.t1 === 1) &&
+        c.gap === 0);
+    if (!endpoint)
+        return null;
+    const distance = (t, end) => (end === 0 ? t : 1 - t);
+    let width0 = 0, width1 = 0;
+    for (const c of group) {
+        width0 = Math.max(width0, 2 * distance(c.t0, endpoint.t0));
+        width1 = Math.max(width1, 2 * distance(c.t1, endpoint.t1));
     }
+    if (!(width0 > 0 && width0 < 1 && width1 > 0 && width1 < 1))
+        return null;
+    const prefix = (seg, end, width) => {
+        const oriented = end === 0 ? seg : reversePathSegment(seg);
+        const [x, y] = oriented[1];
+        return splitSegmentAt(translateSegment(oriented, -x, -y), width)[0];
+    };
+    const a = prefix(seg0, endpoint.t0, width0);
+    const b = prefix(seg1, endpoint.t1, width1);
+    const local = group.map((c) => {
+        const t0 = distance(c.t0, endpoint.t0) / width0;
+        const t1 = distance(c.t1, endpoint.t1) / width1;
+        const gap = vectorDistance(samplePathSegmentAt(a, t0), samplePathSegmentAt(b, t1));
+        return refineRoot(a, b, { t0, t1, gap });
+    });
+    const roundoff = 32 *
+        Number.EPSILON *
+        (segmentCoordinateScale(a) + segmentCoordinateScale(b));
+    const localEps = {
+        ...eps,
+        point: Math.min(eps.point, roundoff),
+        param: eps.param / Math.max(width0, width1),
+    };
+    const contacts = clusterCandidates(a, b, local, localEps).map((cluster) => {
+        const [u, v] = refineContact(a, b, cluster);
+        return [
+            distance(u * width0, endpoint.t0),
+            distance(v * width1, endpoint.t1),
+        ];
+    });
+    return endpoint.t0 === 1 ? contacts.reverse() : contacts;
+}
+function clusterCandidates(seg0, seg1, candidates, eps) {
     const sorted = [...candidates].sort((a, b) => a.t0 - b.t0);
     const groups = [[sorted[0]]];
     for (let i = 1; i < sorted.length; i++) {
@@ -2271,13 +2318,24 @@ function groupCandidates(seg0, seg1, candidates, eps) {
             groups.push([sorted[i]]);
         }
     }
+    return groups;
+}
+function groupCandidates(seg0, seg1, candidates, eps) {
+    if (candidates.length <= 1) {
+        return candidates.map((c) => [c.t0, c.t1]);
+    }
     // Coincident edges can merge only when their segment representations
     // match. Input normalization gives straight traversals a common form.
     const sameType = seg0[0] === seg1[0];
-    return groups.flatMap((group) => {
+    return clusterCandidates(seg0, seg1, candidates, eps).flatMap((group) => {
         const ends = sameType ? overlapEnds(seg0, seg1, group, eps) : null;
         if (ends)
             return ends;
+        if (group.length > 1) {
+            const contacts = resolveEndpointCluster(seg0, seg1, group, eps);
+            if (contacts)
+                return contacts;
+        }
         return [refineContact(seg0, seg1, group)];
     });
 }
@@ -2373,10 +2431,55 @@ const polynomialHullsOverlap = (() => {
         return true;
     };
 })();
+// When one coordinate is identical and strictly monotone in the parameter,
+// a contact must occur at equal parameters after aligning the traversals.
+// One-signed control differences in the other coordinate then rule out
+// interior contacts by positivity of the Bernstein basis.
+function separatedBezierContacts(a, b) {
+    if ((a[0] !== "Q" && a[0] !== "C") || a[0] !== b[0])
+        return null;
+    const last = a.length - 1;
+    for (const axis of [0, 1]) {
+        const start = a[1][axis], end = getEndPoint(a)[axis];
+        if (start === end)
+            continue;
+        const forward = b[1][axis] === start && getEndPoint(b)[axis] === end;
+        if (!forward && (b[1][axis] !== end || getEndPoint(b)[axis] !== start))
+            continue;
+        const other = axis === 0 ? 1 : 0;
+        const indexInB = (i) => (forward ? i : last + 1 - i);
+        let previous = start, positive = false, negative = false;
+        let matched = true;
+        for (let i = 1; i <= last; i++) {
+            const p = a[i], q = b[indexInB(i)];
+            if (p[axis] !== q[axis] ||
+                (start < end ? p[axis] < previous : p[axis] > previous)) {
+                matched = false;
+                break;
+            }
+            previous = p[axis];
+            positive || (positive = p[other] > q[other]);
+            negative || (negative = p[other] < q[other]);
+        }
+        if (!matched || positive === negative)
+            continue;
+        const contacts = [];
+        if (a[1][other] === b[indexInB(1)][other])
+            contacts.push([0, forward ? 0 : 1]);
+        if (getEndPoint(a)[other] === b[indexInB(last)][other])
+            contacts.push([1, forward ? 1 : 0]);
+        return contacts;
+    }
+    return null;
+}
 function pathSegmentIntersection(a, b, eps) {
     const resolution = eps.point;
     if ([a, b].some((s) => s[0] === "L" && s[1][0] === s[2][0] && s[1][1] === s[2][1]))
         return [];
+    // Prove separation before pair-local translation can round the controls.
+    const separated = separatedBezierContacts(a, b);
+    if (separated)
+        return separated;
     // Intersections depend on relative coordinates. A distant unrelated path
     // must not enlarge the arithmetic envelope of this pair's tiny contacts.
     const p = a[1], q = b[1];
@@ -3890,6 +3993,23 @@ const operationPredicates = {
     [PathBooleanOperation.Division]: (flags) => flags[0],
     [PathBooleanOperation.Fracture]: (flags) => flags.some(Boolean),
 };
+function sameInput(a, b) {
+    return (a.fillRule === b.fillRule &&
+        a.path.length === b.path.length &&
+        (a.path === b.path ||
+            a.path.every((seg, i) => {
+                const other = b.path[i];
+                if (seg[0] !== "A" || other[0] !== "A")
+                    return segmentsEqual(seg, other, 0);
+                return (vectorsEqual(seg[1], other[1]) &&
+                    seg[2] === other[2] &&
+                    seg[3] === other[3] &&
+                    seg[4] === other[4] &&
+                    seg[5] === other[5] &&
+                    seg[6] === other[6] &&
+                    vectorsEqual(seg[7], other[7]));
+            })));
+}
 function signedPathArea(path) {
     if (!path.length)
         return 0;
@@ -3928,6 +4048,12 @@ class PathBoolean {
     }
     constructor(inputs) {
         this.origin = [0, 0];
+        // An identical operand adds no boundaries. Restore its face flags
+        // after constructing the arrangement so operation predicates still
+        // see both input positions, including their multiplicity for XOR.
+        const duplicateBinary = inputs.length === 2 && sameInput(inputs[0], inputs[1]);
+        if (duplicateBinary)
+            inputs = [inputs[0]];
         const pathCount = inputs.length;
         const unsplitEdges = inputs.flatMap(({ path }, i) => path.map((seg) => ({ seg, input: i })));
         /*
@@ -3972,6 +4098,11 @@ class PathBoolean {
         const dualGraphComponents = computeDual(minorGraph);
         const nestingTrees = computeNestingTree(dualGraphComponents, eps);
         flagFaces(nestingTrees, inputs.map(({ fillRule }) => fillRule));
+        if (duplicateBinary) {
+            for (const tree of walkNestingTrees(nestingTrees))
+                for (const face of tree.component.vertices)
+                    face.flags.push(face.flags[0]);
+        }
         this.nestingTrees = nestingTrees;
     }
     get(op) {
@@ -4319,8 +4450,12 @@ function* commandsFromPathData(d) {
         if (!match) {
             throw new Error(`Invalid path data. Expected a number at index ${i}.`);
         }
+        const value = Number(match[1]);
+        if (!Number.isFinite(value)) {
+            throw new Error(`Invalid path data. Expected a finite number at index ${i}.`);
+        }
         i = reFloat.lastIndex;
-        return Number(match[1]);
+        return value;
     }
     function getBool() {
         skipWS();
