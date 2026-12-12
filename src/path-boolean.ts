@@ -1802,6 +1802,28 @@ export type PathBooleanInput = {
     fillRule: FillRule;
 };
 
+function sameInput(a: PathBooleanInput, b: PathBooleanInput): boolean {
+    return (
+        a.fillRule === b.fillRule &&
+        a.path.length === b.path.length &&
+        (a.path === b.path ||
+            a.path.every((seg, i) => {
+                const other = b.path[i];
+                if (seg[0] !== "A" || other[0] !== "A")
+                    return segmentsEqual(seg, other, 0);
+                return (
+                    vectorsEqual(seg[1], other[1]) &&
+                    seg[2] === other[2] &&
+                    seg[3] === other[3] &&
+                    seg[4] === other[4] &&
+                    seg[5] === other[5] &&
+                    seg[6] === other[6] &&
+                    vectorsEqual(seg[7], other[7])
+                );
+            }))
+    );
+}
+
 function signedPathArea(path: Path): number {
     if (!path.length) return 0;
     const origin = getStartPoint(path[0]);
@@ -1847,6 +1869,12 @@ export class PathBoolean {
     private regions?: { faces: DualGraphVertex[]; paths: Path[] };
 
     constructor(inputs: PathBooleanInput[]) {
+        // An identical operand adds no boundaries. Restore its face flags
+        // after constructing the arrangement so operation predicates still
+        // see both input positions, including their multiplicity for XOR.
+        const duplicateBinary =
+            inputs.length === 2 && sameInput(inputs[0], inputs[1]);
+        if (duplicateBinary) inputs = [inputs[0]];
         const pathCount = inputs.length;
 
         const unsplitEdges = inputs.flatMap(({ path }, i) =>
@@ -1918,6 +1946,11 @@ export class PathBoolean {
             nestingTrees,
             inputs.map(({ fillRule }) => fillRule),
         );
+        if (duplicateBinary) {
+            for (const tree of walkNestingTrees(nestingTrees))
+                for (const face of tree.component.vertices)
+                    face.flags.push(face.flags[0]);
+        }
 
         this.nestingTrees = nestingTrees;
     }
