@@ -5,7 +5,11 @@ import { epsilonsForExtent } from "../../src/config";
 import * as lib from "../../src/index";
 import { PathBooleanInput } from "../../src/path-boolean";
 import { Path } from "../../src/primitives/Path";
-import { samplePathSegmentAt } from "../../src/primitives/PathSegment";
+import {
+    PathCubicSegment,
+    reversePathSegment,
+    samplePathSegmentAt,
+} from "../../src/primitives/PathSegment";
 import { orientation } from "../../src/util/orientation";
 import { createOracle as algebraicOracle } from "../corpus/support/algebraic-oracle";
 import { OP_NAMES } from "../corpus/support/corpus";
@@ -41,6 +45,63 @@ test.each(OP_NAMES)(
         expect(await isolated(`${root}/bird`, "raster", op)).toBeNull();
     },
 );
+
+// Two cubics from commons-179098913/00, each closed by two straight edges.
+test("a shallow cubic crossing survives beside a shared endpoint", () => {
+    const pair = inputs("cubic-endpoint-crossing");
+    const [a, b] = pair.map((input) => input.path[0]);
+    const contacts = lib.pathSegmentIntersection(a, b, epsilonsForExtent(18));
+    expect(contacts).toHaveLength(3);
+    expect(contacts).toContainEqual([0, 0]);
+    expect(contacts).toContainEqual([1, 1]);
+    // Solve the two cubic Bernstein polynomials at high precision using
+    // the stored binary64 controls. This root is distinct on both curves.
+    const interior = contacts.find(([t]) => t > 0 && t < 1)!;
+    expect(interior[0]).toBeCloseTo(0.9999979244412769, 10);
+    expect(interior[1]).toBeCloseTo(0.9999979244671043, 10);
+    expect(
+        new lib.PathBoolean(pair).get(lib.PathBooleanOperation.Intersection)[0]
+            .length,
+    ).toBeGreaterThan(0);
+});
+
+test("shared-endpoint cubics retain production intersection coverage", async () => {
+    expect(
+        await isolated(
+            `${root}/cubic-endpoint-crossing`,
+            "raster",
+            "intersection",
+        ),
+    ).toBeNull();
+});
+
+test("nearly coincident cubics from commons-138187217/03 meet only at their endpoints", () => {
+    const a: PathCubicSegment = [
+        "C",
+        [0, 0],
+        [0, -0.7161177599998609],
+        [-0.8982247679999773, -1.3076812799998834],
+        [-2.0086617599999954, -1.3228531199999907],
+    ];
+    const b: PathCubicSegment = [
+        "C",
+        a[1],
+        [0, -0.7161177599999746],
+        [-0.8982247679999773, -1.307681279999997],
+        a[4],
+    ];
+    const eps = epsilonsForExtent(50);
+    // Both x polynomials are identical and strictly decreasing. At equal
+    // parameters, both interior Bernstein terms place B strictly below A.
+    expect(lib.pathSegmentIntersection(a, b, eps)).toEqual([
+        [0, 0],
+        [1, 1],
+    ]);
+    expect(lib.pathSegmentIntersection(a, reversePathSegment(b), eps)).toEqual([
+        [0, 1],
+        [1, 0],
+    ]);
+});
 
 // commons-80539109/02: the comparator must distinguish straight departures
 // separated by less than ANGLE_MIN_DIFF rather than falling through to a tie.

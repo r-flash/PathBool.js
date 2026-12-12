@@ -541,16 +541,76 @@ function overlapEnds(
     return ends;
 }
 
-function groupCandidates(
+// A shallow crossing can lie close to an exact shared endpoint. At the scale
+// of the full control polygons their residuals can round to the same value.
+// Recheck that cluster in coordinates measured from the join, on the short
+// portions containing the reports. Both parameters then increase away from
+// zero and the error bound reflects only the geometry being sampled.
+function resolveEndpointCluster(
+    seg0: PathSegment,
+    seg1: PathSegment,
+    group: Candidate[],
+    eps: Epsilons,
+): [number, number][] | null {
+    if (seg0[0] === "A" || seg1[0] === "A") return null;
+    const endpoint = group.find(
+        (c) =>
+            (c.t0 === 0 || c.t0 === 1) &&
+            (c.t1 === 0 || c.t1 === 1) &&
+            c.gap === 0,
+    );
+    if (!endpoint) return null;
+    const distance = (t: number, end: number) => (end === 0 ? t : 1 - t);
+    let width0 = 0,
+        width1 = 0;
+    for (const c of group) {
+        width0 = Math.max(width0, 2 * distance(c.t0, endpoint.t0));
+        width1 = Math.max(width1, 2 * distance(c.t1, endpoint.t1));
+    }
+    if (!(width0 > 0 && width0 < 1 && width1 > 0 && width1 < 1)) return null;
+    const prefix = (seg: PathSegment, end: number, width: number) => {
+        const oriented = end === 0 ? seg : reversePathSegment(seg);
+        const [x, y] = oriented[1];
+        return splitSegmentAt(translateSegment(oriented, -x, -y), width)[0];
+    };
+    const a = prefix(seg0, endpoint.t0, width0);
+    const b = prefix(seg1, endpoint.t1, width1);
+    const local = group.map((c) => {
+        const t0 = distance(c.t0, endpoint.t0) / width0;
+        const t1 = distance(c.t1, endpoint.t1) / width1;
+        const gap = vectorDistance(
+            samplePathSegmentAt(a, t0),
+            samplePathSegmentAt(b, t1),
+        );
+        return refineRoot(a, b, { t0, t1, gap });
+    });
+    const roundoff =
+        32 *
+        Number.EPSILON *
+        (segmentCoordinateScale(a) + segmentCoordinateScale(b));
+    const localEps = {
+        ...eps,
+        point: Math.min(eps.point, roundoff),
+        param: eps.param / Math.max(width0, width1),
+    };
+    const contacts = clusterCandidates(a, b, local, localEps).map(
+        (cluster): [number, number] => {
+            const [u, v] = refineContact(a, b, cluster);
+            return [
+                distance(u * width0, endpoint.t0),
+                distance(v * width1, endpoint.t1),
+            ];
+        },
+    );
+    return endpoint.t0 === 1 ? contacts.reverse() : contacts;
+}
+
+function clusterCandidates(
     seg0: PathSegment,
     seg1: PathSegment,
     candidates: Candidate[],
     eps: Epsilons,
-): [number, number][] {
-    if (candidates.length <= 1) {
-        return candidates.map((c) => [c.t0, c.t1]);
-    }
-
+): Candidate[][] {
     const sorted = [...candidates].sort((a, b) => a.t0 - b.t0);
     const groups: Candidate[][] = [[sorted[0]]];
     for (let i = 1; i < sorted.length; i++) {
@@ -563,13 +623,30 @@ function groupCandidates(
         }
     }
 
+    return groups;
+}
+
+function groupCandidates(
+    seg0: PathSegment,
+    seg1: PathSegment,
+    candidates: Candidate[],
+    eps: Epsilons,
+): [number, number][] {
+    if (candidates.length <= 1) {
+        return candidates.map((c) => [c.t0, c.t1]);
+    }
+
     // Coincident edges can merge only when their segment representations
     // match. Input normalization gives straight traversals a common form.
     const sameType = seg0[0] === seg1[0];
 
-    return groups.flatMap((group) => {
+    return clusterCandidates(seg0, seg1, candidates, eps).flatMap((group) => {
         const ends = sameType ? overlapEnds(seg0, seg1, group, eps) : null;
         if (ends) return ends as [number, number][];
+        if (group.length > 1) {
+            const contacts = resolveEndpointCluster(seg0, seg1, group, eps);
+            if (contacts) return contacts;
+        }
         return [refineContact(seg0, seg1, group) as [number, number]];
     });
 }
@@ -678,6 +755,55 @@ const polynomialHullsOverlap = (() => {
     };
 })();
 
+// When one coordinate is identical and strictly monotone in the parameter,
+// a contact must occur at equal parameters after aligning the traversals.
+// One-signed control differences in the other coordinate then rule out
+// interior contacts by positivity of the Bernstein basis.
+function separatedBezierContacts(
+    a: PathSegment,
+    b: PathSegment,
+): [number, number][] | null {
+    if ((a[0] !== "Q" && a[0] !== "C") || a[0] !== b[0]) return null;
+    const last = a.length - 1;
+    for (const axis of [0, 1] as const) {
+        const start = a[1][axis],
+            end = getEndPoint(a)[axis];
+        if (start === end) continue;
+        const forward = b[1][axis] === start && getEndPoint(b)[axis] === end;
+        if (!forward && (b[1][axis] !== end || getEndPoint(b)[axis] !== start))
+            continue;
+
+        const other = axis === 0 ? 1 : 0;
+        const indexInB = (i: number) => (forward ? i : last + 1 - i);
+        let previous = start,
+            positive = false,
+            negative = false;
+        let matched = true;
+        for (let i = 1; i <= last; i++) {
+            const p = a[i] as Vector,
+                q = b[indexInB(i)] as Vector;
+            if (
+                p[axis] !== q[axis] ||
+                (start < end ? p[axis] < previous : p[axis] > previous)
+            ) {
+                matched = false;
+                break;
+            }
+            previous = p[axis];
+            positive ||= p[other] > q[other];
+            negative ||= p[other] < q[other];
+        }
+        if (!matched || positive === negative) continue;
+        const contacts: [number, number][] = [];
+        if (a[1][other] === (b[indexInB(1)] as Vector)[other])
+            contacts.push([0, forward ? 0 : 1]);
+        if (getEndPoint(a)[other] === (b[indexInB(last)] as Vector)[other])
+            contacts.push([1, forward ? 1 : 0]);
+        return contacts;
+    }
+    return null;
+}
+
 export function pathSegmentIntersection(
     a: PathSegment,
     b: PathSegment,
@@ -690,6 +816,9 @@ export function pathSegmentIntersection(
         )
     )
         return [];
+    // Prove separation before pair-local translation can round the controls.
+    const separated = separatedBezierContacts(a, b);
+    if (separated) return separated;
     // Intersections depend on relative coordinates. A distant unrelated path
     // must not enlarge the arithmetic envelope of this pair's tiny contacts.
     const p = a[1],
