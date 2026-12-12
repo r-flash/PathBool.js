@@ -1,9 +1,9 @@
 {
     "name": "path-bool",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "license": "MIT",
     "author": {
-        "name": "Adam Platkevi\u010d",
+        "name": "Adam Platkevič",
         "email": "rflashster@gmail.com"
     },
     "description": "A low-level library for performing boolean operations on SVG paths.",
