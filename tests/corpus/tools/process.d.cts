@@ -3,13 +3,25 @@ export type EvaluationTier =
     "structural" | "raster" | "algebraic" | "equivalence";
 
 export type EvaluationJob =
-    | { dir: string; tier: EvaluationTier; key: string }
+    | {
+          dir: string;
+          tier: EvaluationTier;
+          key: string;
+          reuseArrangements?: boolean;
+      }
     | { dir: string; tier: "catalog"; key?: never };
 
 export interface EvaluationResult {
     failure: string | null;
     elapsedMs: number;
-    kind?: "pass" | "oracle" | "exception" | "excluded" | "worker" | "timeout";
+    kind?:
+        | "pass"
+        | "oracle"
+        | "exception"
+        | "excluded"
+        | "worker"
+        | "timeout"
+        | "performance";
     reason?: string;
     identities?: string[];
 }

@@ -21,7 +21,10 @@ import type { OpName } from "./corpus";
 
 type PathBoolModule = typeof import("../../../src/index");
 
-export function createOracle(PathBool: PathBoolModule) {
+export function createOracle(
+    PathBool: PathBoolModule,
+    reuseArrangements = false,
+) {
     const ops = corpusOperations(PathBool);
 
     // Outside the antialiased boundary band, the expected alpha is 0 or 255.
@@ -46,8 +49,10 @@ export function createOracle(PathBool: PathBoolModule) {
     };
 
     let renderedPixels = 0;
+    // The oracle renders outlines, so each face can use an empty font database.
+    const renderOptions = { font: { loadSystemFonts: false } };
     function renderMask(svgCode: string): Mask {
-        const rendered = new Resvg(svgCode).render();
+        const rendered = new Resvg(svgCode, renderOptions).render();
         renderedPixels += rendered.width * rendered.height;
         const pixels = rendered.pixels;
         const alpha = new Uint8Array(rendered.width * rendered.height);
@@ -355,7 +360,9 @@ export function createOracle(PathBool: PathBoolModule) {
             );
             fs.writeFileSync(
                 path.join(out, `${opName}-ours.png`),
-                new Uint8Array(new Resvg(oursSvg).render().asPng()),
+                new Uint8Array(
+                    new Resvg(oursSvg, renderOptions).render().asPng(),
+                ),
             );
         }
     }
@@ -415,13 +422,23 @@ export function createOracle(PathBool: PathBoolModule) {
     /* The check */
 
     let cachedDir: string | undefined;
-    let arrangement: InstanceType<PathBoolModule["PathBoolean"]> | undefined;
+    const reuse = reuseArrangements || process.env.PATH_BOOL_UNTIMED === "1";
+    let arrangement:
+        | {
+              graph: InstanceType<PathBoolModule["PathBoolean"]>;
+              buildMs: number;
+          }
+        | undefined;
 
     async function evaluate(
         dir: string,
         opName: OpName,
         renderScale = 1,
     ): Promise<string | null> {
+        if (dir !== cachedDir) {
+            cachedDir = dir;
+            arrangement = undefined;
+        }
         let { code, inputs } = readFixture(dir);
         if (renderScale !== 1) {
             const $ = cheerio.load(code, { xml: true }),
@@ -440,20 +457,19 @@ export function createOracle(PathBool: PathBoolModule) {
         let result: Path[];
         let elapsed: number;
         try {
-            const started = performance.now();
-            if (process.env.PATH_BOOL_UNTIMED === "1") {
-                if (dir !== cachedDir || !arrangement) {
-                    arrangement = new PathBool.PathBoolean(
-                        parseFixtureInputs(PathBool, inputs),
-                    );
-                    cachedDir = dir;
-                }
-                result = arrangement.get(ops[opName]);
-            } else
-                result = new PathBool.PathBoolean(
+            const build = () => {
+                const started = performance.now();
+                const graph = new PathBool.PathBoolean(
                     parseFixtureInputs(PathBool, inputs),
-                ).get(ops[opName]);
-            elapsed = performance.now() - started;
+                );
+                return { graph, buildMs: performance.now() - started };
+            };
+            const { graph, buildMs } = reuse
+                ? (arrangement ??= build())
+                : build();
+            const started = performance.now();
+            result = graph.get(ops[opName]);
+            elapsed = buildMs + (performance.now() - started);
         } catch (e) {
             const err = e as Error;
             return `threw ${err.name}: ${err.message}`;

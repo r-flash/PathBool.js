@@ -40,7 +40,9 @@ export function createOracle(PathBool: PathBoolModule) {
         tol: number;
     };
 
-    type CaseData = { error: string } | { error: null; measures: Measures };
+    type CaseData =
+        | { error: string }
+        | { error: null; timingFailure: string | null; measures: Measures };
 
     const cache = new Map<string, CaseData>();
 
@@ -52,7 +54,7 @@ export function createOracle(PathBool: PathBoolModule) {
         return Math.abs(total);
     }
 
-    function faceAreas(paths: Path[], origin: Vec): number[] {
+    function faceAreas(paths: Path[]): number[] {
         return paths
             .filter((p) => p.length > 0)
             .map((p) =>
@@ -80,63 +82,61 @@ export function createOracle(PathBool: PathBoolModule) {
             inputs[1].path as unknown as AnySegment[],
         ]);
 
-        let ab: Record<OpName, Path[]>;
-        let ba: Record<OpName, Path[]>;
+        let elapsed = 0;
+        function timed<T>(compute: () => T): T {
+            const start = performance.now();
+            const value = compute();
+            elapsed += performance.now() - start;
+            return value;
+        }
+
+        function summarize(ordered: typeof inputs, includeDivision: boolean) {
+            const arrangement = timed(() => new PathBool.PathBoolean(ordered));
+            const get = (op: OpName) => timed(() => arrangement.get(ops[op]));
+            return {
+                U: absArea(get("union"), origin),
+                I: absArea(get("intersection"), origin),
+                D: absArea(get("difference"), origin),
+                X: absArea(get("exclusion"), origin),
+                fractureFaces: faceAreas(get("fracture")),
+                divisionFaces: includeDivision
+                    ? faceAreas(get("division"))
+                    : [],
+            };
+        }
+
         try {
-            const started = performance.now();
+            // Each ordering leaves behind only scalar areas, so its graph and
+            // paths can be collected while measuring the other arrangement.
+            const ab = summarize(inputs, true);
+            const ba = summarize([inputs[1], inputs[0]], false);
+            const scale = Math.max(1e-30, ab.U, ba.U, ab.X, ba.X);
 
-            const forward = new PathBool.PathBoolean(inputs);
-            const reverse = new PathBool.PathBoolean([inputs[1], inputs[0]]);
-
-            const collect = (b: InstanceType<PathBoolModule["PathBoolean"]>) =>
-                Object.fromEntries(
-                    Object.entries(ops).map(([name, op]) => [name, b.get(op)]),
-                ) as Record<OpName, Path[]>;
-
-            ab = collect(forward);
-            ba = collect(reverse);
-
-            const error = checkComputationTime(performance.now() - started);
-            if (error) return { error };
+            return {
+                error: null,
+                timingFailure: checkComputationTime(elapsed),
+                measures: {
+                    ...ab,
+                    Uba: ba.U,
+                    Iba: ba.I,
+                    Xba: ba.X,
+                    Dba: ba.D,
+                    fractureFacesBa: ba.fractureFaces,
+                    divisionSum: ab.divisionFaces.reduce(
+                        (s, a) => s + Math.abs(a),
+                        0,
+                    ),
+                    fractureSum: ab.fractureFaces.reduce(
+                        (s, a) => s + Math.abs(a),
+                        0,
+                    ),
+                    tol: AREA_TOL_REL * scale,
+                },
+            };
         } catch (e) {
             const err = e as Error;
             return { error: `threw ${err.name}: ${err.message}` };
         }
-
-        const divisionFaces = faceAreas(ab.division, origin);
-        const fractureFaces = faceAreas(ab.fracture, origin);
-        const fractureFacesBa = faceAreas(ba.fracture, origin);
-
-        const U = absArea(ab.union, origin);
-        const I = absArea(ab.intersection, origin);
-        const D = absArea(ab.difference, origin);
-        const X = absArea(ab.exclusion, origin);
-        const Uba = absArea(ba.union, origin);
-        const Iba = absArea(ba.intersection, origin);
-        const Xba = absArea(ba.exclusion, origin);
-        const Dba = absArea(ba.difference, origin);
-
-        const scale = Math.max(1e-30, U, Uba, X, Xba);
-
-        return {
-            error: null,
-            measures: {
-                U,
-                I,
-                D,
-                X,
-                Uba,
-                Iba,
-                Xba,
-                Dba,
-                divisionFaces,
-                fractureFaces,
-                fractureFacesBa,
-                divisionSum: divisionFaces.reduce((s, a) => s + Math.abs(a), 0),
-                fractureSum: fractureFaces.reduce((s, a) => s + Math.abs(a), 0),
-                tol: AREA_TOL_REL * scale,
-            },
-        };
     }
 
     /* Identities */

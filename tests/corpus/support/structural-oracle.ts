@@ -14,7 +14,10 @@ import type { OpName } from "./corpus";
 
 type PathBoolModule = typeof import("../../../src/index");
 
-export function createOracle(PathBool: PathBoolModule) {
+export function createOracle(
+    PathBool: PathBoolModule,
+    reuseArrangements = false,
+) {
     const ops = corpusOperations(PathBool);
 
     // A loop may close with a small gap from intersection arithmetic. Scale
@@ -203,34 +206,40 @@ export function createOracle(PathBool: PathBoolModule) {
         return null;
     }
 
-    // Timed checks construct a fresh arrangement per operation. Untimed checks
-    // reuse two independent arrangements per fixture to check determinism.
+    const reuse = reuseArrangements || process.env.PATH_BOOL_UNTIMED === "1";
+    type Inputs = ConstructorParameters<PathBoolModule["PathBoolean"]>[0];
     let cachedDir: string | undefined;
-    let arrangements: InstanceType<PathBoolModule["PathBoolean"]>[] = [];
-    function arrangement(
-        dir: string,
-        inputs: ConstructorParameters<PathBoolModule["PathBoolean"]>[0],
-        repeat: number,
-    ) {
-        if (process.env.PATH_BOOL_UNTIMED !== "1")
-            return new PathBool.PathBoolean(inputs);
-        if (dir !== cachedDir) {
-            cachedDir = dir;
-            arrangements = [];
-        }
-        return (arrangements[repeat] ??= new PathBool.PathBoolean(inputs));
+    let arrangements: {
+        graph: InstanceType<PathBoolModule["PathBoolean"]>;
+        buildMs: number;
+    }[] = [];
+
+    function build(inputs: Inputs) {
+        const started = performance.now();
+        const graph = new PathBool.PathBoolean(inputs);
+        return { graph, buildMs: performance.now() - started };
+    }
+
+    function arrangement(inputs: Inputs, repeat: number) {
+        if (!reuse) return build(inputs);
+        return (arrangements[repeat] ??= build(inputs));
     }
 
     function evaluate(dir: string, opName: OpName): string | null {
         const op = ops[opName];
+        if (dir !== cachedDir) {
+            cachedDir = dir;
+            arrangements = [];
+        }
         const inputs = parseFixtureInputs(PathBool, readFixture(dir).inputs);
 
         let result: Path[];
         let elapsed: number;
         try {
+            const { graph, buildMs } = arrangement(inputs, 0);
             const started = performance.now();
-            result = arrangement(dir, inputs, 0).get(op);
-            elapsed = performance.now() - started;
+            result = graph.get(op);
+            elapsed = buildMs + (performance.now() - started);
         } catch (e) {
             const err = e as Error;
             return `threw ${err.name}: ${err.message}`;
@@ -244,7 +253,7 @@ export function createOracle(PathBool: PathBoolModule) {
 
         let second: Path[];
         try {
-            second = arrangement(dir, inputs, 1).get(op);
+            second = arrangement(inputs, 1).graph.get(op);
         } catch (e) {
             const err = e as Error;
             return `threw ${err.name} on the second run but not the first: ${err.message}`;

@@ -410,7 +410,7 @@ To limit a run or choose a specific pair:
 
 ```text
 npm run test:artwork-corpus -- --limit <pair-limit> --timeout <milliseconds>
-npm run test:artwork-corpus -- --cases <source-id>/<pair-id>
+npm run test:artwork-corpus -- --cases <source-id>/<pair-id> --output <report.json>
 ```
 
 This command rebuilds the development and production test copies of the library,
@@ -422,8 +422,20 @@ algebraic and raster checks described above. Per input pair, it runs:
 - algebraic checks in production;
 - raster operation checks in production.
 
-An evaluation is one recorded check of an operation or algebraic identity on a
-particular input pair and library build.
+Structural checks construct two independent arrangements and compare the
+results from both for each operation. Raster checks reuse a separate
+arrangement until they release it before rendering a partition. The computation
+budget counts construction time even when an operation uses a cached graph.
+The worker deadline applies to work actually performed for each evaluation,
+including rendering. If a worker times out, a new worker handles the next
+evaluation.
+
+An evaluation is one recorded operation, algebraic measurement or identity
+check for an input pair and library build. The algebraic measurement builds
+the arrangements in both input orders and records the areas used by every
+identity. A completed measurement over budget produces one timing finding, and
+the identities still check its areas. If the measurement cannot finish, the
+runner records that failure and continues with the raster checks.
 
 `--cases` takes comma-separated exact IDs of the form `<source>/<pair>`.
 `--limit` bounds the number of pairs. `--timeout` sets the worker deadline for
@@ -431,8 +443,10 @@ one evaluation, in milliseconds. Both `scrape-paths` and `test:artwork-corpus`
 accept `--manifest` and `--cache` to override the source-list and cache locations.
 
 The cache's `test-report.json` records results, excluded checks, elapsed times
-and commands for reproducing them. Each run overwrites it, including a run of
-only one case. Preserve a full report before investigating a subset.
+and commands for reproducing them. The runner saves a snapshot after the first
+pair, periodically after completed pairs, and on exit. If the process is killed,
+the last completed snapshot remains available. Each run overwrites the default
+report. Use `--output` to save a subset run to a separate file.
 
 Artwork known failures are recorded in `expected-failures.json` beside the
 manifest. As with generated cases, both unexpected failures and unexpected
@@ -648,10 +662,10 @@ build before starting the next one. Untimed workers also request garbage collect
 render batches, then yield to the event loop so native renderer resources can
 be released. Otherwise resvg's canvases can outgrow the JavaScript heap that
 triggers automatic collection.
-Partition renders reuse the SVG frame after removing the input paths, rather
-than reparsing the original drawing for every face. Every face is still rendered.
-These measures release completed work without truncating geometry or rendering.
-Ordinary timed checks keep construction inside each measured job.
+Partition renders reuse the SVG frame after removing the input paths. Every
+face is rendered separately for the coverage and overlap checks. The raster
+checks draw only outlines, so resvg skips loading system fonts. Timed Jest
+checks construct fresh arrangements inside each measured job.
 
 The artwork report command also accepts `--timeout 0` to disable deadlines and
 duration checks. Run it through `node tests/corpus/tools/run-contained.mjs` when doing so.

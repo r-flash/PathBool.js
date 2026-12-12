@@ -16,6 +16,7 @@ const { values } = parseArgs({
     options: {
         manifest: { type: "string", default: DEFAULT_MANIFEST },
         cache: { type: "string", default: DEFAULT_CACHE },
+        output: { type: "string" },
         timeout: { type: "string", default: "10000" },
         limit: { type: "string" },
         cases: { type: "string" },
@@ -30,6 +31,7 @@ if (
 )
     throw new Error("Invalid timeout or limit");
 const manifest = await readManifest(values.manifest);
+const output = values.output ?? path.join(values.cache, "test-report.json");
 if (!manifest.sources.length)
     throw new Error(
         "No artwork manifest. Run npm run scrape-paths -- --count 300 first.",
@@ -68,6 +70,8 @@ const expected = await readFile(expectedFile, "utf8")
         throw e;
     });
 const selected = new Set(values.cases?.split(",") ?? []);
+const CHECKPOINT_INTERVAL_MS = 30_000;
+let nextCheckpoint = 0;
 try {
     const catalog = await workers.production.evaluate({
         dir: "",
@@ -112,12 +116,13 @@ try {
                     if (mode === "development" && tier !== "structural")
                         continue;
                     for (const key of tier === "algebraic"
-                        ? catalog.identities
+                        ? ["measurement", ...catalog.identities]
                         : ops) {
                         const outcome = await workers[mode].evaluate({
                             dir,
                             tier,
                             key,
+                            reuseArrangements: true,
                         });
                         const name = `${mode}/${tier}/${key}`,
                             reason = expected[id]?.[name];
@@ -147,16 +152,26 @@ try {
                             ...(reason ? { expectedReason: reason } : {}),
                             reproduce: `npm run test:artwork-corpus -- --cases ${id} --timeout ${timeout}`,
                         });
+                        // Failed measurements cannot supply areas to identities.
+                        // A completed measurement over budget still can.
+                        if (
+                            key === "measurement" &&
+                            outcome.failure &&
+                            outcome.kind !== "performance"
+                        )
+                            break;
                     }
                 }
             }
             console.log(
                 `${id}: ${report.cases} cases, ${report.failures} findings`,
             );
-            await atomicJson(
-                path.join(values.cache, "test-report.json"),
-                report,
-            );
+            // The final report can be tens of megabytes. Periodic snapshots
+            // keep partial results without rewriting them after every pair.
+            if (performance.now() >= nextCheckpoint) {
+                await atomicJson(output, report);
+                nextCheckpoint = performance.now() + CHECKPOINT_INTERVAL_MS;
+            }
         }
         if (report.cases >= limit) break;
     }
@@ -164,9 +179,9 @@ try {
         throw new Error("No cases matched the requested selection");
 } finally {
     for (const worker of Object.values(workers)) worker.close();
-    await atomicJson(path.join(values.cache, "test-report.json"), report);
+    await atomicJson(output, report);
 }
 console.log(
-    `${report.cases} cases; ${report.failures} findings; ${report.excluded} explicitly excluded evaluations. Report: ${values.cache}/test-report.json`,
+    `${report.cases} cases; ${report.failures} findings; ${report.excluded} explicitly excluded evaluations. Report: ${output}`,
 );
 if (report.failures) process.exitCode = 1;
