@@ -67,3 +67,36 @@ test("collinear overlap endpoints use the quadratic's original parameters", () =
         expect(hits[i][1]).toBeCloseTo(t, 14);
     }
 });
+
+test("line and radius-corrected arc parameters resolve the same crossing", () => {
+    const line: PathSegment = [
+        "L",
+        [32.682336, 31.159195],
+        [32.682336, 159195],
+    ];
+    const arc: PathArcSegment = [
+        "A",
+        line[2],
+        15.840806,
+        15.840806,
+        0,
+        false,
+        true,
+        [84153, 47.000001],
+    ];
+    // The specified circle is too small, so its endpoints form a diameter.
+    // The other crossing of the vertical line is the reflection of the
+    // shared endpoint across the horizontal diameter, at the end's y.
+    const expected = [line[1][0], arc[7][1]];
+    const hits = pathSegmentIntersection(line, arc, EPS);
+    expect(hits).toHaveLength(2);
+    expect(hits).toContainEqual([1, 0]);
+    const [s, t] = hits.find(([s]) => s !== 1)!;
+    const a = samplePathSegmentAt(line, s);
+    const b = samplePathSegmentAt(arc, t);
+    expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeLessThanOrEqual(EPS.point);
+    for (const point of [a, b])
+        expect(
+            Math.hypot(point[0] - expected[0], point[1] - expected[1]),
+        ).toBeLessThanOrEqual(EPS.point);
+});

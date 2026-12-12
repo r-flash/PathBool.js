@@ -368,8 +368,8 @@ export const arcSegmentToCenter = (() => {
         vec2.scale(xy1Prime, xy1Prime, 0.5);
         vec2.transformMat2(xy1Prime, xy1Prime, rotationMatrix);
 
-        let rx2 = rx * rx;
-        let ry2 = ry * ry;
+        const rx2 = rx * rx;
+        const ry2 = ry * ry;
         const x1Prime2 = xy1Prime[0] * xy1Prime[0];
         const y1Prime2 = xy1Prime[1] * xy1Prime[1];
 
@@ -378,9 +378,13 @@ export const arcSegmentToCenter = (() => {
         ry = Math.abs(ry);
         // Apply SVG radius correction only when the chord is too long. Padding
         // lambda would inflate the corrected ellipse and displace its center.
-        // The center calculation clamps a negative radicand caused by roundoff.
         const lambda = x1Prime2 / rx2 + y1Prime2 / ry2;
+        // Corrected radii make the endpoints diametrically opposite. Their
+        // center offset is exactly zero; recomputing it from the rounded radii
+        // loses precision when subtracting nearly equal products.
+        vec2.set(centerPrime, 0, 0);
         if (!Number.isFinite(lambda)) {
+            if (xy1Prime[0] === 0 && xy1Prime[1] === 0) return null;
             // Form the corrected radii directly when squaring a tiny input
             // radius underflows or the squared correction factor overflows.
             const aspect = rx / ry;
@@ -392,30 +396,26 @@ export const arcSegmentToCenter = (() => {
                 xy1Prime[1],
                 xy1Prime[0] === 0 ? 0 : xy1Prime[0] / aspect,
             );
-            rx2 = rx * rx;
-            ry2 = ry * ry;
         } else if (lambda > 1) {
             const lambdaSqrt = Math.sqrt(lambda);
             rx *= lambdaSqrt;
             ry *= lambdaSqrt;
-            const lambdaAbs = Math.abs(lambda);
-            rx2 *= lambdaAbs;
-            ry2 *= lambdaAbs;
+        } else {
+            const denom = rx2 * y1Prime2 + ry2 * x1Prime2;
+            if (denom === 0) return null;
+            const numer = rx2 * ry2 - rx2 * y1Prime2 - ry2 * x1Prime2;
+            const sign = fA === fS ? -1 : 1;
+            const multiplier = sign * Math.sqrt(Math.max(0, numer / denom));
+            vec2.set(
+                centerPrime,
+                multiplier * ((rx * xy1Prime[1]) / ry),
+                multiplier * ((-ry * xy1Prime[0]) / rx),
+            );
         }
-
-        const sign = fA === fS ? -1 : 1;
-        const denom = rx2 * y1Prime2 + ry2 * x1Prime2;
-        if (denom === 0) return null;
-        const numer = rx2 * ry2 - rx2 * y1Prime2 - ry2 * x1Prime2;
-        const ratio = Math.max(0, numer / denom);
-        const multiplier = Math.sqrt(ratio);
-        const cxPrime = sign * multiplier * ((rx * xy1Prime[1]) / ry);
-        const cyPrime = sign * multiplier * ((-ry * xy1Prime[0]) / rx);
 
         mat2.transpose(rotationMatrix, rotationMatrix);
         vec2.add(addend, xy1, xy2);
         vec2.scale(addend, addend, 0.5);
-        vec2.set(centerPrime, cxPrime, cyPrime);
         vec2.transformMat2(cxy, centerPrime, rotationMatrix);
         vec2.add(cxy, cxy, addend);
 
